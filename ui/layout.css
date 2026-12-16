@@ -480,6 +480,11 @@ button.source-row:hover {
   flex-direction: column;
   gap: 0;
 }
+.bookmark-row {
+  height: auto;
+  min-height: 46px;
+  padding: 9px 8px;
+}
 .bookmark-row > img {
   opacity: 0.9;
 }
@@ -1280,6 +1285,7 @@ hr {
 }
 .message-images img {
   display: block;
+  cursor: zoom-in;
   width: auto;
   height: auto;
   max-width: 180px;

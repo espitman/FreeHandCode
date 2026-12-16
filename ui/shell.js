@@ -1203,6 +1203,9 @@ function attachmentNode(a) {
     img.src = attachmentSrc(a);
     img.alt = a.name || "Image";
     img.title = a.name || "Image";
+    img.onclick = () => {
+      if (img.src) openImagePreview(img.src, img.alt);
+    };
     return img;
   }
   const chip = document.createElement("span");
