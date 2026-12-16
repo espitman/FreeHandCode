@@ -608,7 +608,9 @@ app.once("browser-window-created", (_, win) => {
         const title=first?.querySelector('.source-title')?.textContent||'';
         document.getElementById('all').click();
         const dialogOpen=document.getElementById('sources-dialog').open;
-        const allCount=document.querySelectorAll('#sources-all .source-row').length;
+        const allCount=document.querySelectorAll('#sources-all .source-row,#sources-all .source-tile').length;
+        const groups=[...document.querySelectorAll('#sources-all .source-group-title')].map(n=>n.textContent);
+        const opens=typeof openSource==='function'&&sourceOpenable({url:'https://example.com'})&&sourceOpenable({path:'/tmp/a.png'})&&!sourceOpenable({});
         document.getElementById('sources-close').click();
         const closed=!document.getElementById('sources-dialog').open;
         await refreshChanges(chat);
@@ -617,8 +619,18 @@ app.once("browser-window-created", (_, win) => {
         chat.sources.splice(before);
         renderSources();
         return [rows.length>=2,hasIcon,title,dialogOpen,allCount>=2,closed,statsHidden,
-          /Not a Git repository/i.test(changeTitle)];
-      })()`),[true,true,'clipboard-smoke.png',true,true,true,true,true])
+          /Not a Git repository/i.test(changeTitle),groups.length===2,opens];
+      })()`),[true,true,'clipboard-smoke.png',true,true,true,true,true,true,true])
+      assert.deepEqual(await run(`(() => {
+        const now=Date.now();
+        usageSamples.rolling=[[now-3600e3,10],[now,20]];
+        usageSamples.weekly=[[now-3600e3,10],[now,10.4]];
+        usageSamples.monthly=[[now-3600e3,50],[now,51]];
+        const hit=usageForecast('rolling',{percent:70,status:'ok',resetsAt:new Date(now+4*3600e3).toISOString()},now);
+        const safe=usageForecast('weekly',{percent:40,status:'ok',resetsAt:new Date(now+6*24*3600e3).toISOString()},now);
+        const monthly=usageForecast('monthly',{percent:60,status:'ok',resetsAt:new Date(now+20*24*3600e3).toISOString()},now);
+        return [hit.text==='Limit in 3h · 1h before reset'&&hit.rate==='10%/h'&&hit.hint==='10%/h of this limit',safe.text==='Safe · ≈2% left by reset'&&safe.rate==='0.4%/h',monthly.text==='Limit in 1d 16h · 18d 8h before reset'&&monthly.rate==='1%/h',usageForecast('rolling',{percent:100,status:'rate-limited',resetsAt:null},now).text===''&&usageForecast('rolling',{percent:100,status:'rate-limited',resetsAt:null},now).rate===''];
+      })()`),[true,true,true,true]);
       app.exit(0);
     } catch (e) {
       console.error(e);

@@ -1,7 +1,7 @@
 {
   "name": "freehand-code",
   "productName": "FreeHand Code",
-  "version": "0.1.56",
+  "version": "0.1.72",
   "private": true,
   "main": "main.js",
   "scripts": {

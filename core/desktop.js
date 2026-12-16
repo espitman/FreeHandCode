@@ -263,6 +263,24 @@ ipcMain.handle("open-external", async (_ev, url) => {
   await shell.openExternal(target);
   return true;
 });
+ipcMain.handle("open-path", async (_ev, target) => {
+  const full = String(target || "").trim();
+  if (!path.isAbsolute(full)) throw Error("Only files with a full path can be opened");
+  if (!fs.existsSync(full)) throw Error("File not found: " + path.basename(full));
+  const error = await shell.openPath(full);
+  if (error) throw Error(error);
+  return true;
+});
+ipcMain.handle("store-image", (_ev, dataUrl) => {
+  const match = /^data:image\/(png|jpeg|jpg|gif|webp);base64,([A-Za-z0-9+/=\s]+)$/.exec(String(dataUrl || ""));
+  if (!match) throw Error("Not a supported image");
+  const dir = path.join(app.getPath("userData"), "sources");
+  fs.mkdirSync(dir, { recursive: true });
+  const ext = match[1] === "jpeg" ? "jpg" : match[1];
+  const full = path.join(dir, Date.now().toString(36) + "-" + Math.random().toString(36).slice(2, 8) + "." + ext);
+  fs.writeFileSync(full, Buffer.from(match[2].replace(/\s+/g, ""), "base64"));
+  return full;
+});
 ipcMain.handle("edit-queue", async (_ev, { session, cwd, queue_id, text } = {}) => {
   if (!session) throw Error("No session to edit the queue");
   if (cwd && !approved.has(cwd)) throw Error("Please reopen the project");

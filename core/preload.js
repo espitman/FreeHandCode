@@ -7,6 +7,8 @@ contextBridge.exposeInMainWorld("api", {
   gitStatus: (cwd) => ipcRenderer.invoke("git-status", cwd),
   gitDiff: (cwd, file) => ipcRenderer.invoke("git-diff", cwd, file),
   openExternal: (url) => ipcRenderer.invoke("open-external", url),
+  openPath: (target) => ipcRenderer.invoke("open-path", target),
+  storeImage: (dataUrl) => ipcRenderer.invoke("store-image", dataUrl),
   load: () => ipcRenderer.invoke("load"),
   save: (data) => ipcRenderer.invoke("save", data),
   choose: () => ipcRenderer.invoke("choose"),

@@ -550,6 +550,7 @@ function addSource(chat, source) {
     detail: source.detail || "",
     url: source.url || "",
     thumb: source.thumb || "",
+    path: source.path || "",
     at: source.at || Date.now(),
   };
   const key = sourceKey(item);
@@ -566,13 +567,13 @@ function makeSourceThumb(src) {
     const image = new Image();
     image.onload = () => {
       try {
-        const max = 72;
+        const max = 320;
         const scale = Math.min(1, max / Math.max(image.naturalWidth || 1, image.naturalHeight || 1));
         const canvas = document.createElement("canvas");
         canvas.width = Math.max(1, Math.round((image.naturalWidth || 1) * scale));
         canvas.height = Math.max(1, Math.round((image.naturalHeight || 1) * scale));
         canvas.getContext("2d").drawImage(image, 0, 0, canvas.width, canvas.height);
-        resolve(canvas.toDataURL("image/jpeg", 0.72));
+        resolve(canvas.toDataURL("image/jpeg", 0.82));
       } catch {
         resolve("");
       }
@@ -581,35 +582,59 @@ function makeSourceThumb(src) {
     image.src = src;
   });
 }
+function sourceTime(at) {
+  const d = new Date(Number(at) || Date.now());
+  if (Number.isNaN(d.getTime())) return "";
+  const time = d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+  return d.toDateString() === new Date().toDateString()
+    ? time
+    : d.toLocaleDateString([], { month: "short", day: "numeric" }) + " · " + time;
+}
+function isImagePath(p) {
+  return /\.(png|jpe?g|gif|webp|avif|bmp|svg)$/i.test(String(p || ""));
+}
 function addAttachmentSources(chat, list) {
   for (const item of list || []) {
     const kind = attachmentKind(item);
     const clipboard = item.origin === "clipboard";
+    const image = kind === "image" || isImagePath(item.path);
+    const folder = item.path ? item.path.split("/").filter(Boolean).slice(-2, -1)[0] || "" : "";
+    const detail = clipboard
+      ? "Clipboard · " + sourceTime(Date.now())
+      : [
+          kind === "folder" ? "Folder" : image ? "Image" : "File",
+          folder,
+          formatAttachmentSize(item.size),
+        ]
+          .filter(Boolean)
+          .join(" · ");
     const added = addSource(chat, {
       type: clipboard ? "clipboard" : "file",
-      title:
-        item.name ||
-        (clipboard
-          ? "Clipboard image"
-          : kind === "folder"
-            ? "Folder"
-            : kind === "image"
-              ? "Image"
-              : "File"),
-      detail: clipboard
-        ? "Clipboard image"
-        : kind === "folder"
-          ? "Folder attachment"
-          : kind === "image"
-            ? "Image attachment"
-            : "File attachment",
+      title: clipboard ? "Clipboard image" : item.name || (kind === "folder" ? "Folder" : image ? "Image" : "File"),
+      detail,
+      path: image ? "" : item.path || "",
     });
-    if (!added || kind !== "image" || !item.src) continue;
+    if (!added) continue;
     const source = added;
+    if (!image) continue;
+    if (item.path) source.path = item.path;
+    else if (item.src)
+      api
+        .storeImage(item.src)
+        .then((stored) => {
+          if (!stored) return;
+          source.path = stored;
+          scheduleSave();
+        })
+        .catch(() => {});
+    if (!item.src) continue;
     makeSourceThumb(item.src).then((thumb) => {
       if (!thumb || !chat.sources?.includes(source)) return;
       source.thumb = thumb;
-      if (chat === current) renderSources();
+      if (chat === current) {
+        renderSources();
+        if ($("sources-dialog")?.open) openSourcesDialog();
+      }
       scheduleSave();
     });
   }
@@ -643,14 +668,21 @@ function sourceFromToolEvent(e) {
     url,
   };
 }
+function sourceLabel(source) {
+  const title = source?.title || "Source";
+  return source?.type === "clipboard" && /^clipboard-\d+\.\w+$/i.test(title) ? "Clipboard image" : title;
+}
+function sourceOpenable(source) {
+  return !!(source && (source.url || source.path));
+}
 function sourceRowElement(source, full = false) {
-  const row = document.createElement(source.url ? "button" : "div");
-  if (source.url) {
+  const row = document.createElement(sourceOpenable(source) ? "button" : "div");
+  if (sourceOpenable(source)) {
     row.type = "button";
-    row.title = "Open " + source.url;
+    row.title = source.url ? "Open " + source.url : "Open " + (source.title || "source");
     row.onclick = () => openSource(source);
   }
-  row.className = "source-row";
+  row.className = source.thumb ? "source-row has-thumb" : "source-row";
   let media;
   if (source.thumb) {
     media = new Image();
@@ -665,9 +697,8 @@ function sourceRowElement(source, full = false) {
   text.className = "source-text";
   const title = document.createElement("span");
   title.className = "source-title";
-  title.textContent = source.title || "Source";
+  title.textContent = sourceLabel(source);
   title.dir = "auto";
-  title.title = source.detail || source.title || "Source";
   text.append(title);
   if (full && source.detail && source.detail !== source.title) {
     const detail = document.createElement("span");
@@ -793,11 +824,21 @@ function renderSources() {
   const all = $("all");
   if (all) all.title = sources.length ? `View all ${sources.length} source${sources.length === 1 ? "" : "s"}` : "No sources yet";
 }
-function openSource(source) {
-  if (!source?.url) return;
-  api
-    .openExternal(source.url)
-    .catch((e) => status(e.message || "Could not open link"));
+async function openSource(source) {
+  if (!sourceOpenable(source)) return false;
+  try {
+    if (source.url) {
+      await api.openExternal(source.url);
+    } else if (source.thumb || isImagePath(source.path)) {
+      openImagePreview(await api.readImage(source.path, ""), sourceLabel(source));
+    } else {
+      await api.openPath(source.path);
+    }
+    return true;
+  } catch (e) {
+    status(e?.message || "Could not open source");
+    return false;
+  }
 }
 function openSourcesDialog() {
   const dialog = $("sources-dialog");
@@ -810,7 +851,23 @@ function openSourcesDialog() {
     empty.textContent = "No sources yet";
     list.append(empty);
   } else {
-    for (const source of sources.slice().reverse()) list.append(sourceRowElement(source, true));
+    const latest = sources.slice().reverse();
+    const groups = [
+      ["Images", latest.filter((s) => s.thumb && !s.url)],
+      ["Files", latest.filter((s) => !s.thumb && !s.url)],
+      ["Web", latest.filter((s) => s.url)],
+    ];
+    for (const [label, items] of groups) {
+      if (!items.length) continue;
+      const group = document.createElement("section");
+      group.className = "source-group";
+      const heading = document.createElement("div");
+      heading.className = "source-group-title";
+      heading.textContent = `${label} · ${items.length}`;
+      group.append(heading);
+      for (const source of items) group.append(sourceRowElement(source, true));
+      list.append(group);
+    }
   }
   if (!dialog.open) dialog.showModal();
 }
@@ -1177,24 +1234,19 @@ function imageNode(alt, src) {
   return img;
 }
 function openImagePreview(src, alt) {
-  const overlay = document.createElement("div");
+  const overlay = document.createElement("dialog");
   overlay.className = "image-lightbox";
-  overlay.setAttribute("role", "dialog");
   overlay.setAttribute("aria-label", alt || "Image preview");
   const pic = document.createElement("img");
   pic.src = src;
   pic.alt = alt || "";
   overlay.append(pic);
-  const close = () => {
-    overlay.remove();
-    document.removeEventListener("keydown", onKey);
+  overlay.addEventListener("close", () => overlay.remove(), { once: true });
+  overlay.onclick = () => {
+    if (overlay.open) overlay.close();
   };
-  const onKey = (e) => {
-    if (e.key === "Escape") close();
-  };
-  overlay.onclick = close;
-  document.addEventListener("keydown", onKey);
   document.body.append(overlay);
+  overlay.showModal();
 }
 function attachmentNode(a) {
   const kind = attachmentKind(a);
@@ -3075,8 +3127,105 @@ window.onkeydown = (e) => {
   }
 };
 const USAGE_CIRCUMFERENCE = 2 * Math.PI * 7.5;
+const USAGE_SAMPLE_KEY = "usage-samples";
+const USAGE_METERS = ["rolling", "weekly", "monthly"];
+const USAGE_WINDOWS = {
+  rolling: 5 * 3600e3,
+  weekly: 7 * 24 * 3600e3,
+  monthly: 30 * 24 * 3600e3,
+};
+const USAGE_LOOKBACK = {
+  rolling: 3 * 3600e3,
+  weekly: 24 * 3600e3,
+  monthly: 7 * 24 * 3600e3,
+};
 let usageBusy = false,
   usageAt = 0;
+function loadUsageSamples() {
+  const out = { rolling: [], weekly: [], monthly: [] };
+  try {
+    const raw = JSON.parse(localStorage.getItem(USAGE_SAMPLE_KEY) || "null");
+    for (const key of USAGE_METERS) {
+      const list = Array.isArray(raw?.[key]) ? raw[key] : [];
+      out[key] = list
+        .filter((p) => Array.isArray(p) && Number.isFinite(p[0]) && Number.isFinite(p[1]))
+        .map(([at, pct]) => [at, pct]);
+    }
+  } catch {}
+  return out;
+}
+let usageSamples = loadUsageSamples();
+function recordUsageSamples(usage) {
+  const now = Date.now();
+  let changed = false;
+  for (const key of USAGE_METERS) {
+    const pct = Number(usage?.[key]?.percent);
+    if (!Number.isFinite(pct)) continue;
+    let list = usageSamples[key];
+    let last = list[list.length - 1];
+    if (last && pct < last[1] - 0.001) {
+      list = usageSamples[key] = [];
+      last = null;
+    }
+    if (last && now - last[0] < 30000) {
+      if (Math.abs(last[1] - pct) < 0.001) continue;
+      list.pop();
+    }
+    list.push([now, pct]);
+    const cutoff = now - 8 * 24 * 3600e3;
+    while (list.length && list[0][0] < cutoff) list.shift();
+    if (list.length > 4000) list.splice(0, list.length - 4000);
+    changed = true;
+  }
+  if (!changed) return;
+  try {
+    localStorage.setItem(USAGE_SAMPLE_KEY, JSON.stringify(usageSamples));
+  } catch {}
+}
+function formatSpan(ms) {
+  const minutes = Math.max(1, Math.round(ms / 60000));
+  if (minutes < 60) return minutes + "m";
+  const hours = Math.floor(minutes / 60);
+  const rest = minutes % 60;
+  if (hours < 24) return hours + "h" + (rest ? " " + rest + "m" : "");
+  const days = Math.floor(hours / 24);
+  const remHours = hours % 24;
+  return days + "d" + (remHours ? " " + remHours + "h" : "");
+}
+function formatHitTime(at) {
+  const date = new Date(at);
+  if (date.toDateString() === new Date().toDateString()) return formatTime(at);
+  if (at - Date.now() < 24 * 3600e3)
+    return date.toLocaleString("en-US", { weekday: "short", hour: "2-digit", minute: "2-digit", hour12: false });
+  return date.toLocaleString("en-US", { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit", hour12: false });
+}
+function usageForecast(key, meter, now = Date.now()) {
+  if (!meter || meter.status === "rate-limited" || meter.percent >= 100) return { text: "", hint: "", rate: "" };
+  const remaining = Math.max(0, 100 - meter.percent);
+  const resetsAt = Date.parse(meter.resetsAt || "");
+  const resetIn = Number.isFinite(resetsAt) ? resetsAt - now : null;
+  let rate = 0;
+  const recent = (usageSamples[key] || []).filter((p) => p[0] >= now - USAGE_LOOKBACK[key]);
+  if (recent.length >= 2) {
+    const span = recent[recent.length - 1][0] - recent[0][0];
+    if (span >= 10 * 60000) rate = (recent[recent.length - 1][1] - recent[0][1]) / (span / 3600e3);
+  }
+  if (!(rate > 0) && resetIn != null && resetIn < USAGE_WINDOWS[key]) {
+    const elapsed = USAGE_WINDOWS[key] - resetIn;
+    if (elapsed >= 10 * 60000) rate = meter.percent / (elapsed / 3600e3);
+  }
+  if (!(rate > 0)) return { text: "No recent usage", hint: "", rate: "" };
+  const rateShown = rate >= 10 ? Math.round(rate) : Math.round(rate * 10) / 10;
+  const hint = rateShown + "%/h of this limit";
+  const rateText = rateShown + "%/h";
+  const hitAt = now + (remaining / rate) * 3600e3;
+  if (resetIn != null && hitAt >= resetsAt) {
+    const left = Math.max(0, Math.round(100 - Math.min(100, meter.percent + rate * (resetIn / 3600e3))));
+    return { text: "Safe \u00b7 \u2248" + left + "% left by reset", hint, rate: rateText };
+  }
+  const gap = resetIn != null ? resetsAt - hitAt : null;
+  return { text: "Limit in " + formatSpan(hitAt - now) + (gap != null ? " \u00b7 " + formatSpan(gap) + " before reset" : ""), hint, rate: rateText };
+}
 function usageLevel(percent) {
   return percent >= 90 ? "high" : percent >= 70 ? "warn" : "";
 }
@@ -3132,7 +3281,6 @@ function renderUsage(result) {
   if (!result?.usage) {
     ring.classList.remove("warn", "high");
     ring.style.strokeDashoffset = String(USAGE_CIRCUMFERENCE);
-    button.title = "Usage unavailable";
     $("usage-updated").textContent = "";
     error.textContent = result?.error || "Usage unavailable";
     error.hidden = false;
@@ -3141,16 +3289,18 @@ function renderUsage(result) {
       row.classList.remove("limited");
       $(`usage-${key}-pct`).textContent = "–";
       $(`usage-${key}-reset`).textContent = "Unavailable";
+      const forecastEl = $(`usage-${key}-forecast`);
+      forecastEl.textContent = "";
+      forecastEl.title = "";
+      $(`usage-${key}-rate`).textContent = "";
       const bar = $(`usage-${key}-bar`);
       bar.style.width = "0%";
       bar.classList.remove("warn", "high");
     }
     return;
   }
+  recordUsageSamples(result.usage);
   const { rolling, weekly, monthly } = result.usage;
-  const weeklyPercent = Math.round(weekly.percent);
-  const weeklyLeft = Math.max(0, 100 - weeklyPercent);
-  button.title = "Weekly limit: " + weeklyLeft + "% remaining";
   ring.classList.remove("warn", "high");
   const ringLevel = usageLevel(weekly.percent);
   if (ringLevel) ring.classList.add(ringLevel);
@@ -3174,6 +3324,11 @@ function renderUsage(result) {
     if (level) bar.classList.add(level);
     $(`usage-${key}-reset`).textContent =
       (limited ? "Limit reached · " : "") + "Resets " + usageReset(meter.resetsAt);
+    const forecast = usageForecast(key, meter);
+    const forecastEl = $(`usage-${key}-forecast`);
+    forecastEl.textContent = forecast.text;
+    forecastEl.title = forecast.hint;
+    $(`usage-${key}-rate`).textContent = forecast.rate;
   }
 }
 async function refreshUsage(force = false) {
