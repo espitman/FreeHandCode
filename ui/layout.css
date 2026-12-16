@@ -785,10 +785,10 @@ hr {
 #timeline {
   position: absolute;
   left: 8px;
-  top: 50%;
-  transform: translateY(-50%);
+  top: 52px;
+  transform: none;
   width: 42px;
-  max-height: calc(100% - 48px);
+  max-height: calc(100% - 72px);
   overflow: hidden auto;
   scrollbar-width: none;
   overscroll-behavior: contain;

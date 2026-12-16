@@ -384,8 +384,10 @@ app.once("browser-window-created", (_, win) => {
         const marked=c.messages[2].bookmarked===true &&
           document.getElementById('timeline').children[1].classList.contains('bookmarked');
         hideTurnPreview();
-        return [count,shown,marked,card.hidden];
-      })()`),[true,true,true,true])
+        const limit=parseFloat(rail.style.maxHeight);
+        const fitted=limit>0 && limit<=document.getElementById('messages').clientHeight;
+        return [count,shown,marked,card.hidden,fitted];
+      })()`),[true,true,true,true,true])
       assert.deepEqual(await run(`(() => {
         const chat=current, first=chats.find(c=>c!==chat);
         const id=ensureChatId(chat), firstId=ensureChatId(first);

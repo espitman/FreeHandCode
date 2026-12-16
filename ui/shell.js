@@ -1841,9 +1841,19 @@ function showTurnPreview(index) {
     card.style.top = top + "px";
   }
 }
+function syncTimelineHeight() {
+  const rail = $("timeline"), area = $("messages"), workspace = $("workspace");
+  if (!rail || !area || !workspace) return;
+  const areaRect = area.getBoundingClientRect();
+  const workspaceRect = workspace.getBoundingClientRect();
+  const top = Math.max(0, areaRect.top - workspaceRect.top + 52);
+  rail.style.top = top + "px";
+  rail.style.maxHeight = Math.max(0, areaRect.height - (top - (areaRect.top - workspaceRect.top)) - 20) + "px";
+}
 function renderTimeline() {
   const rail = $("timeline");
   if (!rail) return;
+  syncTimelineHeight();
   const groups = turnGroups();
   if (!current?.messages?.length) {
     rail.replaceChildren();
@@ -2772,6 +2782,7 @@ window.addEventListener("keydown", (e) => {
     closeSettings();
   }
 });
+new ResizeObserver(syncTimelineHeight).observe($("messages"));
 $("messages").addEventListener(
   "scroll",
   () => {
