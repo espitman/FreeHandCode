@@ -3215,8 +3215,10 @@ function usageForecast(key, meter, now = Date.now()) {
     if (elapsed >= 10 * 60000) rate = meter.percent / (elapsed / 3600e3);
   }
   if (!(rate > 0)) return { text: "No recent usage", hint: "", rate: "" };
-  const rateShown = rate >= 10 ? Math.round(rate) : Math.round(rate * 10) / 10;
-  const hint = rateShown + "%/h of this limit";
+  // Shown per working hour (16h day); the forecast itself still runs on wall-clock time.
+  const activeRate = rate * 1.5;
+  const rateShown = activeRate >= 10 ? Math.round(activeRate) : Math.round(activeRate * 10) / 10;
+  const hint = rateShown + "%/h \u00b7 16h working day";
   const rateText = rateShown + "%/h";
   const hitAt = now + (remaining / rate) * 3600e3;
   if (resetIn != null && hitAt >= resetsAt) {
