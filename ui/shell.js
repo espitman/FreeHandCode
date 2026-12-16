@@ -139,9 +139,11 @@ api
     modelsReady = true;
     resumeQueuedChats();
   });
+const DRAFTS_KEY = "chat-drafts";
 const drafts = new Map(),
   historyStack = [],
   closed = new Set();
+let draftTimer = null;
 let cursor = -1;
 const effortLabels = {
   auto: "Auto",
@@ -182,8 +184,80 @@ function scheduleSave() {
     save();
   }, 800);
 }
+function draftKey(chat) {
+  return chat ? ensureChatId(chat) : "new";
+}
+function cleanDraftAttachments(list) {
+  return cleanAttachments(list).map((a) => {
+    if (a.kind !== "image") return a;
+    const { src, ...rest } = a;
+    return a.data ? rest : src ? { ...rest, src } : rest;
+  });
+}
+function persistDrafts() {
+  const build = (withImages) => {
+    const out = {};
+    for (const [key, d] of drafts) {
+      const text = typeof d?.text === "string" ? d.text : "";
+      const list = cleanDraftAttachments(d?.attachments || []).filter(
+        (a) => withImages || a.kind !== "image",
+      );
+      if (text || list.length) out[key] = { text, attachments: list };
+    }
+    return JSON.stringify(out);
+  };
+  try {
+    localStorage.setItem(DRAFTS_KEY, build(true));
+  } catch {
+    try {
+      localStorage.setItem(DRAFTS_KEY, build(false));
+    } catch {}
+  }
+}
+function loadDrafts() {
+  try {
+    const raw = JSON.parse(localStorage.getItem(DRAFTS_KEY) || "{}");
+    for (const [key, d] of Object.entries(raw || {})) {
+      if (!key || key === "undefined" || !d || typeof d !== "object") continue;
+      const text = typeof d.text === "string" ? d.text : "";
+      const list = cleanDraftAttachments(
+        Array.isArray(d.attachments) ? d.attachments : [],
+      );
+      if (text || list.length) drafts.set(key, { text, attachments: list });
+    }
+  } catch {}
+}
+function saveDraft(chat = current) {
+  if (draftTimer) {
+    clearTimeout(draftTimer);
+    draftTimer = null;
+  }
+  const key = draftKey(chat);
+  if (!box.value && !attachments.length) drafts.delete(key);
+  else
+    drafts.set(key, {
+      text: box.value,
+      attachments: attachments.map((a) => ({ ...a })),
+    });
+  persistDrafts();
+}
+function scheduleDraftSave() {
+  if (draftTimer) clearTimeout(draftTimer);
+  draftTimer = setTimeout(() => {
+    draftTimer = null;
+    saveDraft(current);
+  }, 300);
+}
+function restoreDraft(chat) {
+  const d = drafts.get(draftKey(chat));
+  box.value = typeof d?.text === "string" ? d.text : "";
+  attachments = (d?.attachments || []).map((a) => ({ ...a }));
+  syncBoxDir();
+  renderAttachments();
+}
+loadDrafts();
 function select(chat, push = true) {
-  drafts.set(current, box.value);
+  saveDraft(current);
   if (push && chat !== current) historyStack.splice(++cursor, Infinity, chat);
   if (chat?.unread) {
     delete chat.unread;
@@ -194,10 +268,7 @@ function select(chat, push = true) {
   editingQueued = null;
   draggedQueueId = null;
   waitingExpanded = false;
-  box.value = drafts.get(chat) || "";
-  syncBoxDir();
-  attachments = [];
-  renderAttachments();
+  restoreDraft(chat);
   resize();
   draw();
   refreshChanges(chat);
@@ -235,12 +306,10 @@ function forgetHistory(chat) {
   historyStack.splice(i, 1);
   if (cursor >= i) cursor = Math.max(-1, cursor - 1);
 }
-function clearCurrent() {
+function clearCurrent(save = true) {
+  if (save && current) saveDraft(current);
   current = undefined;
-  box.value = "";
-  syncBoxDir();
-  attachments = [];
-  renderAttachments();
+  restoreDraft(undefined);
   resize();
   draw();
   refreshChanges();
@@ -414,14 +483,16 @@ function deleteChat(chat) {
   if (!chat) return;
   if (running === chat)
     return status("Stop the agent before deleting this chat");
-  drafts.delete(chat);
+  drafts.delete(draftKey(chat));
+  persistDrafts();
   waiting.delete(chat);
   forgetHistory(chat);
   chats = chats.filter((c) => c !== chat);
   if (current === chat) {
+    current = undefined;
     const next = nextChat();
     if (next) select(next, false);
-    else clearCurrent();
+    else clearCurrent(false);
   } else draw();
   save();
   status("Chat deleted");
@@ -1324,6 +1395,7 @@ function renderAttachments() {
     remove.onclick = () => {
       attachments.splice(index, 1);
       renderAttachments();
+      scheduleDraftSave();
       box.focus();
     };
     item.append(attachmentNode(a), remove);
@@ -1350,7 +1422,10 @@ function addAttachmentList(list) {
     changed = true;
   }
   if (note) status(note);
-  if (changed) renderAttachments();
+  if (changed) {
+    renderAttachments();
+    scheduleDraftSave();
+  }
   box.focus();
   return changed;
 }
@@ -2485,6 +2560,7 @@ async function send(mode) {
     attachments = [];
     resize();
     renderAttachments();
+    saveDraft(c);
     try {
       await api.send({
         cwd: c.cwd,
@@ -2507,6 +2583,7 @@ async function send(mode) {
         attachments = outgoing;
         renderAttachments();
       }
+      scheduleDraftSave();
       status(e.message);
     }
     return;
@@ -2518,7 +2595,10 @@ async function send(mode) {
   const outgoing = attachments;
   if (!current) {
     await create();
-    if (current) drafts.delete(undefined);
+    if (current) {
+      drafts.delete("new");
+      persistDrafts();
+    }
   }
   if (!current || running) return;
   const c = (running = current);
@@ -2532,6 +2612,7 @@ async function send(mode) {
   attachments = [];
   resize();
   renderAttachments();
+  saveDraft(c);
   if (!c.messages.length && c.title === "New chat")
     c.title = (prompt || "Attachment").slice(0, 55);
   const userMessage = { role: "user", text: prompt, at: Date.now() };
@@ -2962,6 +3043,7 @@ function eventReceived(e) {
   if (e.type !== "turn_end") scheduleSave();
   if (current === c) messages(false);
 }
+window.addEventListener("beforeunload", () => saveDraft(current));
 api.onEvent(eventReceived);
 api.onDeepLink(openChatById);
 api.version().then((v) => {
@@ -2971,7 +3053,10 @@ function resize() {
   box.style.height = "auto";
   box.style.height = box.scrollHeight + "px";
 }
-box.oninput = resize;
+box.oninput = () => {
+  resize();
+  scheduleDraftSave();
+};
 box.onkeydown = (e) => {
   if (e.key === "Enter" && !e.shiftKey && !e.isComposing) {
     e.preventDefault();

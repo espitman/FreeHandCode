@@ -128,6 +128,12 @@ async function restart() {
   if (!isApp(next) || owner() !== old || !isApp(old) || !idle(0))
     throw Error("Handoff cancelled before closing previous process");
   note("Window ready " + next + ", closing " + old);
+  try {
+    fs.writeFileSync(
+      path.join(data, "restart-quit.json"),
+      JSON.stringify({ pid: old, at: Date.now() }),
+    );
+  } catch {}
   process.kill(old, "SIGTERM");
   await waitFor(
     () => !isApp(old) && owner() === next && isApp(next),

@@ -680,6 +680,23 @@ app.once("browser-window-created", (_, win) => {
         current.messages.length=before;messages(true);
         return [titled,intact];
       })()`),[true,true]);
+      assert.deepEqual(await run(`(() => {
+        const a={id:'draft-smoke-a'},b={id:'draft-smoke-b'};
+        drafts.delete('draft-smoke-a');drafts.delete('draft-smoke-b');
+        box.value='نیمه‌کاره draft';
+        attachments=[{kind:'image',name:'p.png',type:'image/png',data:'QUJD'},{kind:'file',name:'notes.txt',path:'/tmp/notes.txt',size:12},{kind:'folder',name:'src',path:'/tmp/src'}];
+        saveDraft(a);
+        const saved=JSON.parse(localStorage.getItem('chat-drafts')||'{}')['draft-smoke-a'];
+        box.value='';attachments=[];
+        restoreDraft(a);
+        const restored=box.value==='نیمه‌کاره draft'&&attachments.length===3&&attachments[0].data==='QUJD'&&attachments[1].name==='notes.txt';
+        restoreDraft(b);
+        const empty=box.value===''&&attachments.length===0;
+        drafts.clear();loadDrafts();restoreDraft(a);
+        const persisted=box.value==='نیمه‌کاره draft'&&attachments.length===3;
+        drafts.delete('draft-smoke-a');drafts.delete('draft-smoke-b');persistDrafts();
+        return [!!saved&&saved.text==='نیمه‌کاره draft'&&saved.attachments.length===3,restored,empty,persisted];
+      })()`),[true,true,true,true]);
       app.exit(0);
     } catch (e) {
       console.error(e);

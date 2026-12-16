@@ -382,8 +382,24 @@ app.on("window-all-closed", () => {
   app.quit();
 });
 
+function restartQuitRequested() {
+  try {
+    const r = JSON.parse(
+      fs.readFileSync(path.join(app.getPath("userData"), "restart-quit.json"), "utf8"),
+    );
+    if (r?.pid !== process.pid || Date.now() - Number(r.at || 0) > 60000)
+      return false;
+    try {
+      fs.unlinkSync(path.join(app.getPath("userData"), "restart-quit.json"));
+    } catch {}
+    return true;
+  } catch {
+    return false;
+  }
+}
 app.on("before-quit", (event) => {
-  if (quitting) {
+  if (quitting || restartQuitRequested()) {
+    quitting = true;
     bridge.shutdown();
     return;
   }
