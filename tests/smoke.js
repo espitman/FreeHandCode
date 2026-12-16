@@ -336,7 +336,7 @@ app.once("browser-window-created", (_, win) => {
           chats.length===1,!chats.includes(target),
           !document.getElementById('delete-dialog').open,
           document.getElementById('status').textContent==='Chat deleted']
-      })()`),[true,true,true,true,true,true,true,true,true,true,true,true,true,true,true,true,true,true,true])
+      })()`),[true,true,true,true,true,true,true,true,true,true,true,true,true,true,true,true,true,true,true]);
       assert.deepEqual(await run(`(async () => {
         const w=document.getElementById('waiting');
         const q={cwd:current.cwd,model:current.model,title:'Queued',messages:[],
@@ -434,6 +434,39 @@ app.once("browser-window-created", (_, win) => {
         current=prevCurrent; running=prevRunning; statusModel=prevModel; statusEffort=prevEffort; draw();
         return [empty,shown];
       })()`),[true,true])
+      assert.deepEqual(await run(`(() => {
+        const prev=current, prevChats=chats.slice();
+        const proj=current.cwd.split('/').pop();
+        const made=[];
+        for (let i=0;i<7;i++) {
+          const c={id:'bm'+i,cwd:current.cwd,model:current.model,title:'BM '+i,messages:[
+            {role:'user',text:'ask '+i,at:1000+i},
+            {role:'assistant',text:'reply '+i,at:1000+i,bookmarked:true,bookmarkedAt:1000+i}]};
+          chats.push(c); made.push(c);
+        }
+        made[0].archived=true;
+        draw();
+        const rows=[...document.querySelectorAll('#bookmark-list .bookmark-row')];
+        const titles=rows.map(r=>r.querySelector('.source-title').textContent);
+        const details=rows.every((r,i)=>r.querySelector('.source-detail').textContent==='BM '+(6-i));
+        rows[0].click();
+        const opened=current===made[6];
+        const flash=!!document.querySelector('#messages .message[data-msg="1"].bookmark-flash');
+        const userBtn=!!document.querySelector('.message.user .meta button.bookmark');
+        const assistantBtn=!!document.querySelector('.message.assistant .meta button.bookmark');
+        document.querySelector('.message.assistant .meta button.bookmark').click();
+        const removed=!made[6].messages[1].bookmarked && !('bookmarkedAt' in made[6].messages[1]);
+        const removedStatus=document.getElementById('status').textContent==='Bookmark removed';
+        const afterRemove=[...document.querySelectorAll('#bookmark-list .bookmark-row .source-title')].map(x=>x.textContent);
+        document.querySelector('.message.assistant .meta button.bookmark').click();
+        const restored=made[6].messages[1].bookmarked && made[6].messages[1].bookmarkedAt>0;
+        const afterRestore=[...document.querySelectorAll('#bookmark-list .bookmark-row .source-title')].map(x=>x.textContent);
+        chats.splice(0,chats.length,...prevChats); current=prev; draw();
+        return [rows.length===5, titles[0]==='reply 6' && titles[4]==='reply 2',
+          !titles.includes('reply 0') && !titles.includes('reply 1'), details, opened, flash,
+          userBtn, assistantBtn, removed, removedStatus, afterRemove[0]==='reply 5',
+          restored, afterRestore[0]==='reply 6'];
+      })()`),[true,true,true,true,true,true,true,true,true,true,true,true,true])
       assert.deepEqual(await run(`(async () => {
         const prev=current;
         const icon=${JSON.stringify(path.join(__dirname, "..", "assets", "icon.png"))};

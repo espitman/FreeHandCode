@@ -686,6 +686,96 @@ function sourceRowElement(source, full = false) {
   }
   return row;
 }
+function toggleMessageBookmark(m) {
+  if (!m) return;
+  if (m.bookmarked) {
+    delete m.bookmarked;
+    delete m.bookmarkedAt;
+    status("Bookmark removed");
+  } else {
+    m.bookmarked = true;
+    m.bookmarkedAt = Date.now();
+    status("Message bookmarked");
+  }
+  save();
+  messages(false);
+  renderTimeline();
+  renderBookmarks();
+}
+function bookmarkButton(m) {
+  const button = document.createElement("button");
+  button.type = "button";
+  button.className = "bookmark" + (m?.bookmarked ? " saved" : "");
+  button.title = m?.bookmarked ? "Remove bookmark" : "Bookmark message";
+  button.setAttribute("aria-label", m?.bookmarked ? "Remove bookmark" : "Bookmark message");
+  button.append(icon(m?.bookmarked ? "bookmark-fill" : "bookmark"));
+  button.onclick = () => toggleMessageBookmark(m);
+  return button;
+}
+function openBookmark(chat, index) {
+  if (!chat) return;
+  if (current !== chat) select(chat);
+  const area = $("messages");
+  const el = area?.querySelector('.message[data-msg="' + index + '"]');
+  if (!el) return;
+  const top =
+    el.getBoundingClientRect().top -
+    area.getBoundingClientRect().top +
+    area.scrollTop -
+    18;
+  area.scrollTo({ top: Math.max(0, top), behavior: "smooth" });
+  el.classList.add("bookmark-flash");
+  setTimeout(() => el.classList.remove("bookmark-flash"), 1400);
+}
+function renderBookmarks() {
+  const list = $("bookmark-list");
+  if (!list) return;
+  list.replaceChildren();
+  const marked = [];
+  for (const chat of chats) {
+    if (chat.archived) continue;
+    for (const [index, m] of (chat.messages || []).entries())
+      if (m?.bookmarked) marked.push({ chat, index, m });
+  }
+  marked.sort(
+    (a, b) =>
+      (b.m.bookmarkedAt || b.m.at || 0) - (a.m.bookmarkedAt || a.m.at || 0),
+  );
+  const top = marked.slice(0, 5);
+  if (!top.length) {
+    const empty = document.createElement("div");
+    empty.className = "source-empty";
+    empty.textContent = "Bookmark replies to pin up to 5 of them here.";
+    list.append(empty);
+    return;
+  }
+  for (const { chat, index, m } of top) {
+    const row = document.createElement("button");
+    row.type = "button";
+    row.className = "source-row bookmark-row";
+    row.title =
+      (chat.title || "New chat") + (chat.cwd ? " · " + chat.cwd : "");
+    row.append(icon("bookmark-fill"));
+    const text = document.createElement("span");
+    text.className = "source-text";
+    const title = document.createElement("span");
+    title.className = "source-title";
+    title.textContent =
+      (m.text || (m.role === "assistant" ? "Reply" : "Message"))
+        .replace(/\s+/g, " ")
+        .trim()
+        .slice(0, 60) || "Message";
+    title.dir = "auto";
+    const detail = document.createElement("span");
+    detail.className = "source-detail";
+    detail.textContent = chat.title || "New chat";
+    detail.dir = "auto";
+    text.append(title, detail);
+    row.append(text);
+    row.onclick = () => openBookmark(chat, index);
+    list.append(row);
+  }
+}
 function renderSources() {
   const list = $("source-list");
   if (!list) return;
@@ -1047,6 +1137,7 @@ function draw() {
   status("");
   renderStatusModel();
   renderSources();
+  renderBookmarks();
   renderChanges();
   messages(true);
   renderTimeline();
@@ -2005,7 +2096,7 @@ function renderTimeline() {
     return;
   }
   const sig = groups
-    .map((g) => g.start + ((g.user || g.assistant)?.bookmarked ? "b" : ""))
+    .map((g) => g.start + (g.user?.bookmarked || g.assistant?.bookmarked ? "b" : ""))
     .join("|");
   if (rail.dataset.sig === sig && railChat === current) {
     updateTimelineActive();
@@ -2023,8 +2114,8 @@ function renderTimeline() {
     tick.dataset.index = index;
     tick.dataset.start = group.start;
 
-    const target = group.user || group.assistant;
-    if (target?.bookmarked) tick.classList.add("bookmarked");
+    if (group.user?.bookmarked || group.assistant?.bookmarked)
+      tick.classList.add("bookmarked");
     const label = (group.user?.text || current.title || "Message").trim();
 
     tick.setAttribute("aria-label", "Go to: " + label.slice(0, 80));
@@ -2146,7 +2237,7 @@ function messages(force) {
             .then(() => status("Copied message"))
             .catch((e) => status(e.message));
         };
-        meta.append(copy);
+        meta.append(copy, bookmarkButton(m));
         const edit = document.createElement("button");
         edit.className = "edit";
         edit.type = "button";
@@ -2213,7 +2304,7 @@ function messages(force) {
             .then(() => status("Copied response"))
             .catch((e) => status(e.message));
         };
-        meta.append(copy);
+        meta.append(copy, bookmarkButton(m));
         if (m.at) {
           const time = document.createElement("time");
           time.dateTime = new Date(m.at).toISOString();

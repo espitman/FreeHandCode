@@ -311,7 +311,7 @@ header strong {
   border-radius: 17px;
   padding: 16px 19px 15px;
   color: #c1cfe4;
-  font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", sans-serif;
+  font-family: Vazirmatn, -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", sans-serif;
   font-size: 13px;
   box-shadow: 0 4px 10px #0001;
   scrollbar-width: none;
@@ -475,6 +475,22 @@ button.source-row:hover {
   color: #8fa3c2;
   font-size: 11px;
 }
+.bookmark-list {
+  display: flex;
+  flex-direction: column;
+  gap: 0;
+}
+.bookmark-row > img {
+  opacity: 0.9;
+}
+.message .meta button.bookmark.saved img {
+  opacity: 1;
+}
+.message.bookmark-flash {
+  outline: 1px solid #69a7ff;
+  outline-offset: 5px;
+  border-radius: 14px;
+}
 .source-empty {
   padding: 7px 0;
   color: #9aaecb;
@@ -514,7 +530,7 @@ button.source-all:hover {
   max-height: 70vh;
   padding: 10px;
   color: #c1cfe4;
-  font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", sans-serif;
+  font-family: Vazirmatn, -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", sans-serif;
 }
 .sources-dialog-head {
   display: flex;
@@ -1146,10 +1162,14 @@ hr {
   user-select: none;
 }
 .message .meta button {
-  width: 24px;
-  height: 24px;
-  padding: 5px;
+  width: 21px;
+  height: 21px;
+  min-width: 0;
+  padding: 4px;
   border-radius: 6px;
+}
+.message .meta button + button {
+  margin-left: -2px;
 }
 .message .meta button img {
   width: 13px;
@@ -1167,6 +1187,7 @@ hr {
   font-family: Menlo, monospace;
   color: var(--muted);
   direction: ltr;
+  word-spacing: -3.5px;
 }
 #attachments {
   display: flex;
