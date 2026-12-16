@@ -195,6 +195,7 @@ function select(chat, push = true) {
   draggedQueueId = null;
   waitingExpanded = false;
   box.value = drafts.get(chat) || "";
+  syncBoxDir();
   attachments = [];
   renderAttachments();
   resize();
@@ -237,6 +238,7 @@ function forgetHistory(chat) {
 function clearCurrent() {
   current = undefined;
   box.value = "";
+  syncBoxDir();
   attachments = [];
   renderAttachments();
   resize();
@@ -2218,6 +2220,17 @@ async function updateTaskProgress(now = Date.now()) {
     pendingReports.delete(chat);
   }
 }
+function textDirection(text) {
+  const rtl = (String(text || "").match(/[\u0590-\u08ff\uFB1D-\uFDFF\uFE70-\uFEFF]/g) || [])
+    .filter((ch) => /\p{L}/u.test(ch)).length;
+  const ltr = (String(text || "").match(/[A-Za-z\u00C0-\u024F\u0370-\u058F]/g) || []).length;
+  return rtl > ltr ? "rtl" : ltr > rtl ? "ltr" : "auto";
+}
+function syncBoxDir() {
+  box.dir = textDirection(box.value);
+}
+box.addEventListener("input", syncBoxDir);
+syncBoxDir();
 setInterval(updateTaskProgress,1000);
 function messages(force) {
   const area = $("messages");
@@ -2226,7 +2239,7 @@ function messages(force) {
   for (const [index, m] of (current?.messages || []).entries()) {
     const el = document.createElement("div");
     el.className = "message " + m.role;
-    el.dir = "auto";
+    el.dir = m.role === "user" && m.text ? textDirection(m.text) : "auto";
     el.dataset.msg = index;
     if (m.role === "user") {
       const bubble = document.createElement("div");
@@ -2244,8 +2257,11 @@ function messages(force) {
         editor.className = "edit-box";
         const input = document.createElement("textarea");
         input.className = "edit-input";
-        input.dir = "auto";
+        input.dir = textDirection(m.text);
         input.value = m.text || "";
+        input.addEventListener("input", () => {
+          input.dir = textDirection(input.value);
+        });
         input.setAttribute("aria-label", "Edit message");
         const actions = document.createElement("div");
         actions.className = "edit-actions";
@@ -2304,6 +2320,14 @@ function messages(force) {
           messages();
         };
         meta.append(edit);
+        const rewind = document.createElement("button");
+        rewind.className = "rewind";
+        rewind.type = "button";
+        rewind.title = "Rewind chat to here (files are not changed)";
+        rewind.setAttribute("aria-label", "Rewind chat to here");
+        rewind.append(icon("undo-2"));
+        rewind.onclick = () => rewindTo(index);
+        meta.append(rewind);
         el.append(meta);
       }
     } else {
@@ -2391,6 +2415,29 @@ function updateScrollBottom() {
   const gap = area.scrollHeight - area.scrollTop - area.clientHeight;
   $("scroll-bottom").hidden = gap <= 48;
 }
+async function rewindTo(index) {
+  const c = current;
+  if (!c) return;
+  if (!c.session) return status("Session is still starting…");
+  if (running) return status("Agent is busy");
+  if (
+    !confirm(
+      "Rewind the chat to before this message? This message and everything after it will be removed. Files are not changed.",
+    )
+  )
+    return;
+  const n = c.messages.slice(0, index).filter((m) => m.role === "user").length;
+  try {
+    await api.rewind({ session: c.session, cwd: c.cwd, n, what: "conversation" });
+    c.messages.length = index;
+    editingIndex = -1;
+    save();
+    messages();
+    status(index ? "Rewound to before this message" : "Rewound to the start of the chat");
+  } catch (e) {
+    status(e.message || "Could not rewind the chat");
+  }
+}
 async function commitEdit(index, value, original) {
   const text = value.trim();
   if (!text && !original.images?.length) return status("Message is empty");
@@ -2404,6 +2451,7 @@ async function commitEdit(index, value, original) {
     c.messages.length = index;
     save();
     box.value = text;
+    syncBoxDir();
     attachments = (original.images || []).map((a) => ({ ...a }));
     renderAttachments();
     resize();
@@ -2433,6 +2481,7 @@ async function send(mode) {
     const key = (prompt || "(see the attachment)") + "\0" + mode;
     if (outgoing.length) localPending.set(key, outgoing);
     box.value = "";
+    syncBoxDir();
     attachments = [];
     resize();
     renderAttachments();
@@ -2451,6 +2500,7 @@ async function send(mode) {
       if (outgoing.length) localPending.delete(key);
       if (!box.value) {
         box.value = prompt;
+        syncBoxDir();
         resize();
       }
       if (!attachments.length && outgoing.length) {
@@ -2478,6 +2528,7 @@ async function send(mode) {
   statusEffort = c.model === "auto" ? "" : effortPicker.value;
   rememberEffort(c);
   box.value = "";
+  syncBoxDir();
   attachments = [];
   resize();
   renderAttachments();
@@ -2873,6 +2924,7 @@ function eventReceived(e) {
       if (texts.length) {
         const extra = texts.join("\n\n");
         box.value = box.value.trim() ? box.value + "\n\n" + extra : extra;
+        syncBoxDir();
         resize();
         box.focus();
       }

@@ -1189,8 +1189,12 @@ dialog.image-lightbox::backdrop {
   order: 2;
   margin-left: auto;
   flex: none;
-  padding-right: 4px;
+  padding: 2px 6px;
+  border: 1px solid #2b3a52;
+  border-radius: 6px;
+  background: #101a2b;
   font-size: 10.5px;
+  line-height: 14px;
   color: var(--muted);
   font-variant-numeric: tabular-nums;
 }

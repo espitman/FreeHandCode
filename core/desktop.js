@@ -382,7 +382,37 @@ app.on("window-all-closed", () => {
   app.quit();
 });
 
-app.on("before-quit", () => {
+app.on("before-quit", (event) => {
+  if (quitting) {
+    bridge.shutdown();
+    return;
+  }
+  if (!win || win.isDestroyed()) {
+    quitting = true;
+    bridge.shutdown();
+    app.quit();
+    return;
+  }
+  event.preventDefault();
+  dialog
+    .showMessageBox(win, {
+      type: "question",
+      buttons: ["Quit", "Cancel"],
+      defaultId: 1,
+      cancelId: 1,
+      noLink: true,
+      title: "Quit FreeHand Code?",
+      message: "Quit FreeHand Code?",
+      detail: "Any running task will be stopped.",
+    })
+    .then(({ response }) => {
+      if (response !== 0) return;
+      quitting = true;
+      app.quit();
+    })
+    .catch(() => {});
+});
+process.on("SIGTERM", () => {
   quitting = true;
-  bridge.shutdown();
+  app.quit();
 });

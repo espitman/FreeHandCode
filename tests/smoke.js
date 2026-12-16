@@ -636,13 +636,50 @@ app.once("browser-window-created", (_, win) => {
         const wait=(ms)=>new Promise(r=>setTimeout(r,ms));
         const hasImg=!!btn.querySelector('img');
         const filler=document.createElement('div');filler.style.height='3000px';area.append(filler);
-        await wait(60);area.scrollTop=0;await wait(100);
+        await wait(60);area.scrollTop=0;updateScrollBottom();await wait(50);
         const shown=!btn.hidden;
-        btn.click();await wait(1500);
+        const realScrollTo=area.scrollTo.bind(area);
+        area.scrollTo=(opts)=>{area.scrollTop=opts.top;area.dispatchEvent(new Event('scroll'));};
+        btn.click();
+        await wait(50);
         const gap=area.scrollHeight-area.scrollTop-area.clientHeight;
-        filler.remove();
+        area.scrollTo=realScrollTo;
+        filler.remove();area.scrollTop=area.scrollHeight;updateScrollBottom();
         return [hasImg,shown,gap<=48,btn.hidden];
       })()`),[true,true,true,true]);
+      assert.deepEqual(await run(`(() => {
+        const fa='Checkpoint و Rewind هر نوبت — برگشتن به قبل از یک پیام، هم در چت و هم برگرداندن تغییرات فایل‌ها. این رو توضیح بده';
+        const before=current.messages.length;
+        current.messages.push({role:'user',text:fa},{role:'user',text:'plain English message'},{role:'user',text:'۱۲۳'});
+        messages(true);
+        const els=[...document.querySelectorAll('#messages .message.user')].slice(-3);
+        const dirs=els.map(e=>e.dir);
+        current.messages.length=before;messages(true);
+        return [textDirection(fa)==='rtl',textDirection('plain English')==='ltr',textDirection('۱۲۳')==='auto',dirs.join(',')==='rtl,ltr,auto'];
+      })()`),[true,true,true,true]);
+      assert.deepEqual(await run(`(() => {
+        const box=document.querySelector('textarea');
+        const fire=()=>box.dispatchEvent(new Event('input',{bubbles:true}));
+        box.value='Checkpoint و Rewind هر نوبت — برگشتن به قبل از یک پیام';fire();
+        const fa=box.dir;
+        box.value='plain english draft';fire();
+        const en=box.dir;
+        box.value='';fire();
+        return [fa==='rtl',en==='ltr'];
+      })()`),[true,true]);
+      assert.deepEqual(await run(`(() => {
+        const before=current.messages.length;
+        current.messages.push({role:'user',text:'one'},{role:'assistant',text:'two'},{role:'user',text:'three'});
+        messages(true);
+        const btns=[...document.querySelectorAll('#messages .message.user .meta button.rewind')];
+        const last=btns.at(-1);
+        const titled=btns.length===2&&last.title.includes('Rewind chat');
+        window.confirm=()=>false;
+        last.click();
+        const intact=current.messages.length===before+3;
+        current.messages.length=before;messages(true);
+        return [titled,intact];
+      })()`),[true,true]);
       app.exit(0);
     } catch (e) {
       console.error(e);
