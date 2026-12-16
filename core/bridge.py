@@ -59,6 +59,19 @@ def with_rules(body, rules):
     return {**body, "messages": messages}
 
 
+# Keep the plan charge before the provider normalizes stream usage.
+_chat_usage = providers.Chat.usage
+
+
+def go_usage(raw):
+    normalized = _chat_usage(raw)
+    normalized["_go"] = raw.get("opencode")
+    return normalized
+
+
+providers.Chat.usage = staticmethod(go_usage)
+
+
 def go_post(agent, url, headers, body, read_stream):
     if url != BASE + "/chat/completions":
         raise RuntimeError("FreeHand Code requires the OpenCode Go endpoint")
@@ -81,7 +94,15 @@ def go_post(agent, url, headers, body, read_stream):
         "x-opencode-session": str(agent.meta["session_id"]),
         "Authorization": "Bearer " + token,
     }
-    return _post(agent, url, headers, body, read_stream)
+    result = _post(agent, url, headers, body, read_stream)
+    usage = (result.get("usage") or {}) if isinstance(result, dict) else {}
+    charge = usage.pop("_go", None) or usage.get("opencode") or {}
+    if ctl:
+        if not isinstance(charge, dict):
+            charge = {}
+        event(ctl.dir.name, {"type": "go_charge", "source": charge.get("billing_source"),
+                             "allowance": charge.get("allowance")})
+    return result
 
 
 providers._post = go_post

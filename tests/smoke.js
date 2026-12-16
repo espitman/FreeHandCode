@@ -91,6 +91,10 @@ app.once("browser-window-created", (_, win) => {
         }
         console.log(answer.slice(0, 120));
         assert.equal(answer.trim(), "FH42");
+        await until(() => run("!!document.querySelector('.assistant:last-child .meta .task-usage')"));
+        const meter = await run("document.querySelector('.assistant:last-child .task-usage').textContent");
+        console.log(meter);
+        assert.match(meter, /5h usage (?:0%|[≈<][0-9.]+%|—)/);
         assert.deepEqual(
           await run(`(() => {
             const meta = document.querySelector(".assistant:last-child .meta");
@@ -435,7 +439,16 @@ app.once("browser-window-created", (_, win) => {
         const btn=document.getElementById('settings');
         localStorage.setItem('swapSendKeys','0');
         btn.click();
+        document.getElementById('progress-off').click();
+        if (progressEnabled || localStorage.getItem('progressUpdates') !== '0') throw Error('Progress off');
+        document.getElementById('progress-on').click();
+        if (!progressEnabled || localStorage.getItem('progressUpdates') !== '1') throw Error('Progress on');
         const popRect=pop.getBoundingClientRect();
+        for (const item of pop.querySelectorAll('.setting small, .setting-head')) {
+          const rect = item.getBoundingClientRect();
+          if (item.scrollWidth > item.clientWidth || rect.right > popRect.right || rect.bottom > popRect.bottom)
+            throw Error('Settings content overflow: ' + item.textContent);
+        }
         const btnRect=btn.getBoundingClientRect();
         const anchored=popRect.width===252 &&
           Math.abs((popRect.right-63-5)-(btnRect.left+btnRect.width/2))<1;
@@ -457,6 +470,29 @@ app.once("browser-window-created", (_, win) => {
         const toggled=!pop.classList.contains('open');
         return [opened,steer,outsideClosed,escClosed,toggled];
       })()`),[true,true,true,true,true])
+      assert.deepEqual(await run(`(async () => {
+        const chat=current;
+        const before=Array.isArray(chat.sources)?chat.sources.length:0;
+        addSource(chat,{type:'web',title:'Web search · smoke',detail:'smoke',url:'https://example.com'});
+        addSource(chat,{type:'clipboard',title:'clipboard-smoke.png',detail:'Clipboard image'});
+        renderSources();
+        const rows=[...document.querySelectorAll('#source-list .source-row')];
+        const first=rows[0];
+        const hasIcon=!!first?.querySelector('img');
+        const title=first?.querySelector('.source-title')?.textContent||'';
+        document.getElementById('all').click();
+        const dialogOpen=document.getElementById('sources-dialog').open;
+        const allCount=document.querySelectorAll('#sources-all .source-row').length;
+        document.getElementById('sources-close').click();
+        const closed=!document.getElementById('sources-dialog').open;
+        await refreshChanges(chat);
+        const statsHidden=document.getElementById('change-stats').hidden;
+        const changeTitle=document.getElementById('change-row').title;
+        chat.sources.splice(before);
+        renderSources();
+        return [rows.length>=2,hasIcon,title,dialogOpen,allCount>=2,closed,statsHidden,
+          /Not a Git repository/i.test(changeTitle)];
+      })()`),[true,true,'clipboard-smoke.png',true,true,true,true,true])
       app.exit(0);
     } catch (e) {
       console.error(e);

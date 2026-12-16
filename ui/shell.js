@@ -21,7 +21,19 @@ let chats = [],
   editingQueued = null,
   draggedQueueId = null,
   waitingExpanded = false,
-  statusModel = "";
+  statusModel = "",
+  gitState = {
+    repo: "",
+    branch: "",
+    additions: 0,
+    deletions: 0,
+    untracked: 0,
+    files: [],
+    loading: false,
+    error: "",
+  },
+  gitSeq = 0,
+  diffSeq = 0;
 const waiting = new Map();
 const localPending = new Map();
 let attachments = [];
@@ -181,6 +193,7 @@ function select(chat, push = true) {
   renderAttachments();
   resize();
   draw();
+  refreshChanges(chat);
   box.focus();
 }
 async function create(cwd) {
@@ -222,6 +235,7 @@ function clearCurrent() {
   renderAttachments();
   resize();
   draw();
+  refreshChanges();
 }
 function nextChat() {
   return archivedView
@@ -512,6 +526,492 @@ function markUnread(chat) {
   scheduleSave();
   updateThreadStatus(chat);
 }
+function sourceIcon(type) {
+  return type === "web" ? "globe" : type === "clipboard" ? "clipboard" : "file-text";
+}
+function sourceKey(source) {
+  return [source.type || "file", source.url || "", source.title || "", source.detail || ""].join("\0");
+}
+function addSource(chat, source) {
+  if (!chat || !source) return false;
+  if (!Array.isArray(chat.sources)) chat.sources = [];
+  const item = {
+    id:
+      globalThis.crypto?.randomUUID?.() ||
+      Date.now().toString(36) + Math.random().toString(36).slice(2, 8),
+    type: source.type || "file",
+    title: source.title || "Source",
+    detail: source.detail || "",
+    url: source.url || "",
+    thumb: source.thumb || "",
+    at: source.at || Date.now(),
+  };
+  const key = sourceKey(item);
+  if (chat.sources.some((existing) => sourceKey(existing) === key)) return false;
+  chat.sources.push(item);
+  if (chat.sources.length > 100) chat.sources.splice(0, chat.sources.length - 100);
+  scheduleSave();
+  if (chat === current) renderSources();
+  return item;
+}
+function makeSourceThumb(src) {
+  return new Promise((resolve) => {
+    if (!src) return resolve("");
+    const image = new Image();
+    image.onload = () => {
+      try {
+        const max = 72;
+        const scale = Math.min(1, max / Math.max(image.naturalWidth || 1, image.naturalHeight || 1));
+        const canvas = document.createElement("canvas");
+        canvas.width = Math.max(1, Math.round((image.naturalWidth || 1) * scale));
+        canvas.height = Math.max(1, Math.round((image.naturalHeight || 1) * scale));
+        canvas.getContext("2d").drawImage(image, 0, 0, canvas.width, canvas.height);
+        resolve(canvas.toDataURL("image/jpeg", 0.72));
+      } catch {
+        resolve("");
+      }
+    };
+    image.onerror = () => resolve("");
+    image.src = src;
+  });
+}
+function addAttachmentSources(chat, list) {
+  for (const item of list || []) {
+    const clipboard = item.origin === "clipboard";
+    const added = addSource(chat, {
+      type: clipboard ? "clipboard" : "file",
+      title: item.name || (clipboard ? "Clipboard image" : "Image"),
+      detail: clipboard ? "Clipboard image" : "Image attachment",
+    });
+    if (!added || !item.src) continue;
+    const source = added;
+    makeSourceThumb(item.src).then((thumb) => {
+      if (!thumb || !chat.sources?.includes(source)) return;
+      source.thumb = thumb;
+      if (chat === current) renderSources();
+      scheduleSave();
+    });
+  }
+}
+function sourceFromToolEvent(e) {
+  if (!e || e.type !== "tool_start") return null;
+  const name = String(e.name || "");
+  const args = e.args && typeof e.args === "object" ? e.args : {};
+  const blob = JSON.stringify(args).slice(0, 4000);
+  const namedWeb = /(web|search|browse|fetch|url|http|internet|google|bing|duckduckgo)/i.test(name);
+  const searchedWeb = /search/i.test(name) && /(web|internet|google|bing|duckduckgo)/i.test(blob);
+  if (!namedWeb && !searchedWeb) return null;
+  const pick = (...keys) => {
+    for (const key of keys) {
+      const value = args[key];
+      if (typeof value === "string" && value.trim()) return value.trim();
+    }
+    return "";
+  };
+  let query = pick("query", "q", "search_query", "searchQuery", "term", "text", "prompt");
+  let url = pick("url", "uri", "href", "link");
+  if (!url) {
+    const match = blob.match(/https?:\/\/[^\s"'\\]+/);
+    if (match) url = match[0];
+  }
+  if (!query && !url) return null;
+  return {
+    type: "web",
+    title: query ? "Web search · " + query : "Web search",
+    detail: query || url,
+    url,
+  };
+}
+function sourceRowElement(source, full = false) {
+  const row = document.createElement(source.url ? "button" : "div");
+  if (source.url) {
+    row.type = "button";
+    row.title = "Open " + source.url;
+    row.onclick = () => openSource(source);
+  }
+  row.className = "source-row";
+  let media;
+  if (source.thumb) {
+    media = new Image();
+    media.src = source.thumb;
+    media.alt = "";
+    media.className = "source-thumb";
+  } else {
+    media = icon(sourceIcon(source.type));
+  }
+  row.append(media);
+  const text = document.createElement("span");
+  text.className = "source-text";
+  const title = document.createElement("span");
+  title.className = "source-title";
+  title.textContent = source.title || "Source";
+  title.dir = "auto";
+  title.title = source.detail || source.title || "Source";
+  text.append(title);
+  if (full && source.detail && source.detail !== source.title) {
+    const detail = document.createElement("span");
+    detail.className = "source-detail";
+    detail.textContent = source.detail;
+    detail.dir = "auto";
+    detail.title = source.detail;
+    text.append(detail);
+  }
+  row.append(text);
+  if (full && source.url) {
+    const open = document.createElement("span");
+    open.className = "source-open";
+    open.textContent = "Open ↗";
+    row.append(open);
+  }
+  return row;
+}
+function renderSources() {
+  const list = $("source-list");
+  if (!list) return;
+  list.replaceChildren();
+  const sources = Array.isArray(current?.sources) ? current.sources : [];
+  if (!sources.length) {
+    const empty = document.createElement("div");
+    empty.className = "source-empty";
+    empty.textContent = "Clipboard images and web searches appear here.";
+    list.append(empty);
+  } else {
+    for (const source of sources.slice(-4).reverse())
+      list.append(sourceRowElement(source));
+  }
+  const all = $("all");
+  if (all) all.title = sources.length ? `View all ${sources.length} source${sources.length === 1 ? "" : "s"}` : "No sources yet";
+}
+function openSource(source) {
+  if (!source?.url) return;
+  api
+    .openExternal(source.url)
+    .catch((e) => status(e.message || "Could not open link"));
+}
+function openSourcesDialog() {
+  const dialog = $("sources-dialog");
+  const list = $("sources-all");
+  list.replaceChildren();
+  const sources = Array.isArray(current?.sources) ? current.sources : [];
+  if (!sources.length) {
+    const empty = document.createElement("div");
+    empty.className = "source-empty";
+    empty.textContent = "No sources yet";
+    list.append(empty);
+  } else {
+    for (const source of sources.slice().reverse()) list.append(sourceRowElement(source, true));
+  }
+  if (!dialog.open) dialog.showModal();
+}
+function renderChanges() {
+  const repo = $("change-repo");
+  const branch = $("change-branch");
+  const stats = $("change-stats");
+  const add = $("change-add");
+  const del = $("change-del");
+  const row = $("change-row");
+  if (!repo || !branch || !stats || !add || !del || !row) return;
+  const project = current?.cwd ? current.cwd.split("/").pop() : "";
+  if (!current?.cwd) {
+    repo.textContent = "No project";
+    branch.textContent = "";
+    stats.hidden = true;
+    row.disabled = true;
+    row.title = "Open a project to see changes";
+    return;
+  }
+  row.disabled = false;
+  row.title = gitState.loading ? "Refreshing changes…" : "Refresh changes";
+  if (gitState.error) {
+    repo.textContent = project || "Project";
+    branch.textContent = "";
+    stats.hidden = true;
+    row.title = gitState.error;
+    return;
+  }
+  repo.textContent = gitState.repo || project || "Project";
+  branch.textContent = gitState.branch || "";
+  add.textContent = "+" + Number(gitState.additions || 0);
+  del.textContent = "-" + Number(gitState.deletions || 0);
+  stats.hidden = !(Number(gitState.additions || 0) || Number(gitState.deletions || 0));
+}
+function renderChangesDialog() {
+  const dialog = $("changes-dialog");
+  const list = $("changes-list");
+  const meta = $("changes-meta");
+  if (!dialog || !list || !meta) return;
+  list.replaceChildren();
+  if (!dialog.open) return;
+  if (!current?.cwd) {
+    meta.textContent = "Open a project to see changes.";
+    return;
+  }
+  const summary = [gitState.repo || current.cwd.split("/").pop() || "Project", gitState.branch]
+    .filter(Boolean)
+    .join(" · ");
+  const adds = Number(gitState.additions || 0);
+  const dels = Number(gitState.deletions || 0);
+  meta.textContent = gitState.loading
+    ? "Refreshing…"
+    : gitState.error
+      ? gitState.error
+      : summary + (adds || dels ? `  +${adds} -${dels}` : "");
+  if (gitState.loading) return;
+  if (gitState.error) return;
+  const files = Array.isArray(gitState.files) ? gitState.files : [];
+  if (!files.length) {
+    const empty = document.createElement("div");
+    empty.className = "source-empty";
+    empty.textContent = "No uncommitted changes.";
+    list.append(empty);
+    return;
+  }
+  for (const file of files) {
+    const row = document.createElement("button");
+    row.type = "button";
+    row.className = "change-file";
+    row.title = "View diff";
+    row.onclick = () => openDiffFile(file.path);
+    const name = document.createElement("span");
+    name.className = "change-file-name";
+    name.textContent = file.path;
+    name.title = file.path;
+    row.append(name);
+    if (file.untracked) {
+      const tag = document.createElement("span");
+      tag.className = "change-file-tag";
+      tag.textContent = "untracked";
+      row.append(tag);
+    } else {
+      if (Number(file.additions || 0)) {
+        const add = document.createElement("span");
+        add.className = "change-add";
+        add.textContent = "+" + Number(file.additions);
+        row.append(add);
+      }
+      if (Number(file.deletions || 0)) {
+        const del = document.createElement("span");
+        del.className = "change-del";
+        del.textContent = "-" + Number(file.deletions);
+        row.append(del);
+      }
+    }
+    list.append(row);
+  }
+}
+function diffFileExt(file) {
+  const name = String(file || "").split("/").pop() || "";
+  return name.includes(".") ? name.split(".").pop().toLowerCase() : "";
+}
+function diffBadge(file) {
+  const ext = diffFileExt(file);
+  const map = {
+    js: "JS", jsx: "JS", mjs: "JS", cjs: "JS",
+    ts: "TS", tsx: "TS",
+    json: "{}", css: "CSS", scss: "CSS", html: "HTML", htm: "HTML",
+    vue: "VUE", svelte: "SVELTE", py: "PY", rb: "RB", go: "GO", rs: "RS",
+    java: "JAVA", c: "C", h: "C", cpp: "C++", cc: "C++", md: "MD",
+    sh: "SH", bash: "SH", zsh: "SH", yml: "YAML", yaml: "YAML",
+    xml: "XML", sql: "SQL", php: "PHP", txt: "TXT",
+  };
+  return map[ext] || (ext ? ext.toUpperCase().slice(0, 5) : "FILE");
+}
+const DIFF_KEYWORDS = new Set(
+  ("const let var function async await return if else for of in new class extends import from " +
+    "export default try catch finally throw typeof instanceof switch case break continue while do " +
+    "yield true false null undefined this static get set interface type enum implements public " +
+    "private protected readonly as void delete super def elif not and or is None True False " +
+    "except raise with lambda pass global nonlocal assert del struct fn pub mut impl use mod " +
+    "match where package func go defer chan select map range").split(" "),
+);
+function highlightDiffText(text, ext) {
+  const span = document.createElement("span");
+  span.className = "diff-code-text";
+  if (!text) return span;
+  const hashComment = /^(py|pyw|sh|bash|zsh|yml|yaml|rb|toml|ini)$/.test(ext);
+  const comment = hashComment ? "#[^\\n]*" : "//[^\\n]*|/\\*[^\\n]*?\\*/";
+  const pattern = new RegExp(
+    `(${comment})|("(?:\\\\.|[^"\\\\])*"|'(?:\\\\.|[^'\\\\])*'|\`(?:\\\\.|[^\`\\\\])*\`)|(\\b\\d+(?:\\.\\d+)?\\b)|([A-Za-z_$][\\w$]*)`,
+    "g",
+  );
+  let last = 0;
+  let match;
+  while ((match = pattern.exec(text))) {
+    if (match.index > last) span.append(text.slice(last, match.index));
+    const token = document.createElement("span");
+    if (match[1]) token.className = "tok-comment";
+    else if (match[2]) token.className = "tok-string";
+    else if (match[3]) token.className = "tok-number";
+    else if (DIFF_KEYWORDS.has(match[4])) token.className = "tok-keyword";
+    else token.className = "tok-plain";
+    token.textContent = match[0];
+    span.append(token);
+    last = match.index + match[0].length;
+  }
+  if (last < text.length) span.append(text.slice(last));
+  return span;
+}
+function renderDiff(result) {
+  const box = $("diff-lines");
+  if (!box) return;
+  box.replaceChildren();
+  const file = result?.path || $("changes-heading").textContent || "";
+  const ext = diffFileExt(file);
+  const lines = Array.isArray(result?.lines) ? result.lines : [];
+  if (!lines.length) {
+    const empty = document.createElement("div");
+    empty.className = "source-empty";
+    empty.textContent = "No changes to show.";
+    box.append(empty);
+    return;
+  }
+  const table = document.createElement("div");
+  table.className = "diff-table";
+  for (const line of lines) {
+    if (line.type === "gap") {
+      const gap = document.createElement("div");
+      gap.className = "diff-gap";
+      const mark = document.createElement("span");
+      mark.className = "diff-gap-icon";
+      mark.append(icon("chevrons-up-down"));
+      const label = document.createElement("span");
+      label.className = "diff-gap-text";
+      label.textContent = `${line.count} unmodified line${line.count === 1 ? "" : "s"}`;
+      gap.append(mark, label);
+      table.append(gap);
+      continue;
+    }
+    const row = document.createElement("div");
+    row.className = "diff-row diff-" + line.type;
+    const num = document.createElement("span");
+    num.className = "diff-num";
+    num.textContent =
+      line.type === "del" ? line.oldNumber ?? "" : line.newNumber ?? line.oldNumber ?? "";
+    const code = document.createElement("span");
+    code.className = "diff-code";
+    code.append(highlightDiffText(line.text ?? "", ext));
+    row.append(num, code);
+    table.append(row);
+  }
+  box.append(table);
+}
+function showChangesList() {
+  const dialog = $("changes-dialog");
+  if (!dialog) return;
+  dialog.classList.remove("diff-open");
+  $("changes-meta").hidden = false;
+  $("changes-list").hidden = false;
+  $("diff-view").hidden = true;
+  $("diff-back").hidden = true;
+  $("diff-badge").hidden = true;
+  $("diff-stats").hidden = true;
+  const heading = $("changes-heading");
+  heading.textContent = "Changes";
+  heading.removeAttribute("title");
+  renderChangesDialog();
+}
+async function openDiffFile(file) {
+  const dialog = $("changes-dialog");
+  if (!dialog || !file) return;
+  const seq = ++diffSeq;
+  dialog.classList.add("diff-open");
+  $("changes-meta").hidden = true;
+  $("changes-list").hidden = true;
+  $("diff-view").hidden = false;
+  $("diff-back").hidden = false;
+  $("diff-badge").hidden = false;
+  $("diff-stats").hidden = false;
+  $("diff-add").hidden = true;
+  $("diff-del").hidden = true;
+  const heading = $("changes-heading");
+  heading.textContent = file;
+  heading.title = file;
+  $("diff-badge").textContent = diffBadge(file);
+  const box = $("diff-lines");
+  box.replaceChildren();
+  const note = document.createElement("div");
+  note.className = "source-empty";
+  note.textContent = "Loading diff…";
+  box.append(note);
+  const chat = current;
+  if (!chat?.cwd) {
+    note.textContent = "Open a project to see changes.";
+    return;
+  }
+  try {
+    const result = await api.gitDiff(chat.cwd, file);
+    if (seq !== diffSeq || current !== chat) return;
+    const adds = Number(result.additions || 0);
+    const dels = Number(result.deletions || 0);
+    $("diff-add").textContent = "+" + adds;
+    $("diff-add").hidden = !adds;
+    $("diff-del").textContent = "-" + dels;
+    $("diff-del").hidden = !dels;
+    $("diff-stats").hidden = !(adds || dels);
+    renderDiff(result);
+  } catch (e) {
+    if (seq !== diffSeq || current !== chat) return;
+    box.replaceChildren();
+    const error = document.createElement("div");
+    error.className = "source-empty";
+    error.textContent = e.message || "Could not load diff";
+    box.append(error);
+  }
+}
+function openChangesDialog() {
+  const dialog = $("changes-dialog");
+  if (!dialog) return;
+  if (!dialog.open) dialog.showModal();
+  showChangesList();
+  refreshChanges();
+}
+async function refreshChanges(chat = current) {
+  const seq = ++gitSeq;
+  if (!chat?.cwd) {
+    gitState = { repo: "", branch: "", additions: 0, deletions: 0, untracked: 0, files: [], loading: false, error: "" };
+    renderChanges();
+    renderChangesDialog();
+    return;
+  }
+  gitState = {
+    ...gitState,
+    repo: gitState.repo || chat.cwd.split("/").pop() || "Project",
+    loading: true,
+    error: "",
+  };
+  renderChanges();
+  renderChangesDialog();
+  try {
+    const result = await api.gitStatus(chat.cwd);
+    if (seq !== gitSeq || current !== chat) return;
+    gitState = {
+      repo: result.repo || chat.cwd.split("/").pop() || "Project",
+      branch: result.branch || "",
+      additions: Number(result.additions || 0),
+      deletions: Number(result.deletions || 0),
+      untracked: Number(result.untracked || 0),
+      files: Array.isArray(result.files) ? result.files : [],
+      loading: false,
+      error: result.error || "",
+    };
+    renderChanges();
+    renderChangesDialog();
+  } catch (e) {
+    if (seq !== gitSeq || current !== chat) return;
+    gitState = {
+      repo: chat.cwd.split("/").pop() || "Project",
+      branch: "",
+      additions: 0,
+      deletions: 0,
+      untracked: 0,
+      files: [],
+      loading: false,
+      error: e.message || "Could not read changes",
+    };
+    renderChanges();
+    renderChangesDialog();
+  }
+}
 function draw() {
   sidebar();
   $("title").textContent = current?.title || "New chat";
@@ -525,6 +1025,8 @@ function draw() {
   $("send").title = running ? "Stop" : "Send";
   status(running ? "Working…" : "");
   renderStatusModel();
+  renderSources();
+  renderChanges();
   messages(true);
   renderTimeline();
   renderWaiting();
@@ -562,7 +1064,7 @@ function renderAttachments() {
     boxEl.append(item);
   });
 }
-function readImageFile(file) {
+function readImageFile(file, origin = "file") {
   return new Promise((resolve, reject) => {
     const reader = new FileReader();
     reader.onerror = () => reject(Error("Could not read image"));
@@ -583,16 +1085,20 @@ function readImageFile(file) {
       }
       const ext = type.split("/")[1].replace("jpeg", "jpg");
       resolve({
-        name: file.name || `pasted-${Date.now()}.${ext}`,
+        name:
+          origin === "clipboard"
+            ? `clipboard-${Date.now()}.${ext}`
+            : file.name || `pasted-${Date.now()}.${ext}`,
         type,
         data,
         src: url,
+        origin,
       });
     };
     reader.readAsDataURL(file);
   });
 }
-async function addFiles(files) {
+async function addFiles(files, origin = "file") {
   const list = Array.from(files || []).filter(
     (file) => file && (file.type || "").startsWith("image/"),
   );
@@ -605,7 +1111,7 @@ async function addFiles(files) {
     try {
       if (file.size > IMAGE_MAX_BYTES)
         throw Error("Each image must be under 4 MB");
-      attachments.push(await readImageFile(file));
+      attachments.push(await readImageFile(file, origin));
     } catch (e) {
       status(e.message);
     }
@@ -1384,6 +1890,30 @@ function renderTimeline() {
   if (previewIndex >= 0 && previewIndex < groups.length && !$("turn-preview").hidden)
     showTurnPreview(previewIndex);
 }
+let progressEnabled = localStorage.getItem("progressUpdates") !== "0";
+let progressGeneration = 0;
+const pendingReports = new WeakSet();
+async function updateTaskProgress(now = Date.now()) {
+  const chat = running;
+  if (!progressEnabled || !chat || pendingReports.has(chat)) return;
+  const generation = progressGeneration;
+  const report = taskProgress(chat, now);
+  if (!report) return;
+  const reply = chat.messages.at(-1);
+  pendingReports.add(chat);
+  try {
+    const text = await api.summarizeProgress({
+      model: statusModel || chat.model, context: report.context,
+    }).catch(() => null);
+    if (generation !== progressGeneration || chat !== running || chat.messages.at(-1) !== reply || reply.at) return;
+    reply.progress = { at: now, text: text || report.text };
+    if (current === chat) messages(false);
+    scheduleSave();
+  } finally {
+    pendingReports.delete(chat);
+  }
+}
+setInterval(updateTaskProgress,1000);
 function messages(force) {
   const area = $("messages");
   const near = area.scrollHeight - area.scrollTop - area.clientHeight < 70;
@@ -1500,6 +2030,14 @@ function messages(force) {
       }
       el.append(body);
       if (m.steps?.length) el.append(renderSteps(m));
+      if (progressEnabled && m.progress && running===current && m===current.messages.at(-1) && !m.at) {
+        const note=document.createElement("div");
+        note.className="progress-note";
+        note.setAttribute("role","status");
+        note.dir="auto";
+        note.textContent=m.progress.text;
+        el.append(note);
+      }
       if (m.text || m.at) {
         const meta = document.createElement("div");
         meta.className = "meta";
@@ -1522,6 +2060,7 @@ function messages(force) {
           time.textContent = formatTime(m.at);
           time.title = new Date(m.at).toLocaleString();
           meta.append(time);
+          if (m.taskUsage) meta.append(taskUsageNote(m.taskUsage));
         }
         el.append(meta);
       }
@@ -1569,6 +2108,7 @@ async function send(mode) {
     rememberEffort(c);
     save();
     const outgoing = attachments;
+    addAttachmentSources(c, outgoing);
     const key = (prompt || "(see the image)") + "\0" + mode;
     if (outgoing.length) localPending.set(key, outgoing);
     box.value = "";
@@ -1610,6 +2150,7 @@ async function send(mode) {
   }
   if (!current || running) return;
   const c = (running = current);
+  addAttachmentSources(c, outgoing);
   c.model = picker.value;
   statusModel = c.model === "auto" ? "" : c.model;
   rememberEffort(c);
@@ -1622,6 +2163,7 @@ async function send(mode) {
   const userMessage = { role: "user", text: prompt, at: Date.now() };
   if (outgoing.length) userMessage.images = outgoing;
   c.messages.push(userMessage, { role: "assistant", text: "" });
+  startTaskUsage(c);
   phase(activeReply(c), "waiting", "Waiting");
   waiting.set(c, []);
   delete c.queue;
@@ -1659,6 +2201,7 @@ async function resumeChatQueue(chat, items) {
     const key = (item.text || "(see the image)") + "\0" + (item.mode || "steer");
     localPending.set(key, item.images);
   }
+  addAttachmentSources(chat, outgoing);
   const before = chat.messages.length;
   running = chat;
   statusModel = model === "auto" ? "" : model;
@@ -1667,6 +2210,7 @@ async function resumeChatQueue(chat, items) {
   const userMessage = { role: "user", text: first.text || "", at: Date.now() };
   if (outgoing.length) userMessage.images = outgoing;
   chat.messages.push(userMessage, { role: "assistant", text: "" });
+  startTaskUsage(chat);
   phase(activeReply(chat), "waiting", "Waiting");
   waiting.set(chat, rest);
   persistQueue(chat);
@@ -1731,6 +2275,29 @@ function resumeQueuedChats() {
 function findChat(session) {
   return (session && chats.find((c) => c.session === session)) || running;
 }
+// Keep account snapshots out of the saved conversation.
+const usageStarts = new WeakMap();
+function startTaskUsage(chat) {
+  usageStarts.set(chat, { baseline: api.usage().catch(() => null), charges: [] });
+}
+async function finishTaskUsage(chat, reply) {
+  const tracking = usageStarts.get(chat);
+  if (!tracking) return;
+  const { baseline, charges } = tracking;
+  const direct = planUsage(charges);
+  if (direct) reply.taskUsage = direct;
+  usageStarts.delete(chat);
+  const [before, after] = await Promise.all([baseline, api.usage().catch(() => null)]);
+  if (after?.at > usageAt) {
+    usageAt = after.at;
+    renderUsage(after);
+  }
+  if (!chat.messages.includes(reply)) return;
+  if (direct) return;
+  reply.taskUsage = quotaChange(before, after);
+  scheduleSave();
+  if (chat === current) messages(false);
+}
 function activeReply(chat) {
   let reply = chat.messages.at(-1);
   if (!reply || reply.role !== "assistant") {
@@ -1753,17 +2320,25 @@ function eventReceived(e) {
     if (running) {
       closeSteps(activeReply(running), null, "error");
       if (e.error) activeReply(running).text += "\n" + e.error;
+      const failed = activeReply(running);
+      failed.at ||= Date.now();
+      finishTaskUsage(running, failed);
       if (current !== running) markUnread(running);
       running = null;
       statusModel = "";
       save();
       draw();
+      refreshChanges();
       setTimeout(resumeQueuedChats, 0);
     } else if (e.error) status(e.error);
     return;
   }
   const c = findChat(e.session);
   if (!c) return;
+  if (e.type === "go_charge") {
+    usageStarts.get(c)?.charges.push({ source: e.source, allowance: e.allowance });
+    return;
+  }
   if(e.type==="routed"){
     if (c === running) statusModel = e.model || "";
     if (current === c) renderStatusModel();
@@ -1825,8 +2400,11 @@ function eventReceived(e) {
         kind: "tool",
         name: e.name || "tool",
         label,
+        description,
         command: (detail || "").slice(0, 4000),
       });
+      const source = sourceFromToolEvent(e);
+      if (source) addSource(c, source);
       status("›  " + e.name);
       break;
     }
@@ -1894,6 +2472,7 @@ function eventReceived(e) {
       break;
     }
     case "user": {
+      if (!usageStarts.has(c)) startTaskUsage(c);
       const last = c.messages.at(-1);
       if (last && last.role === "assistant" && !last.text) c.messages.pop();
       const removed = dropWaiting(c, e);
@@ -1926,7 +2505,9 @@ function eventReceived(e) {
         if (note) reply.text += (reply.text ? "\n" : "") + note;
       }
       reply.at = Date.now();
+      finishTaskUsage(c, reply);
       save();
+      if (current === c) refreshChanges(c);
       break;
     }
     case "queue_changed":
@@ -1968,11 +2549,11 @@ function eventReceived(e) {
         statusModel = "";
         persistQueue(c);
         draw();
+        refreshChanges(c);
       } else {
         persistQueue(c);
         if (current === c) renderWaiting();
       }
-      refreshUsage();
       setTimeout(resumeQueuedChats, 0);
       return;
     }
@@ -2006,7 +2587,7 @@ $("image-input").onchange = () => {
   const input = $("image-input");
   const files = Array.from(input.files || []);
   input.value = "";
-  addFiles(files);
+  addFiles(files, "file");
 };
 box.addEventListener("paste", (e) => {
   const items = Array.from(e.clipboardData?.items || []);
@@ -2019,11 +2600,28 @@ box.addEventListener("paste", (e) => {
     .filter(Boolean);
   if (!files.length) return;
   e.preventDefault();
-  addFiles(files);
+  addFiles(files, "clipboard");
 });
 $("new").onclick = () => create(current?.cwd);
-for (const id of ["choose", "open", "plus", "folder", "source"])
-  $(id).onclick = () => create();
+for (const id of ["choose", "open", "plus"]) $(id).onclick = () => create();
+$("source").onclick = () => $("image-input").click();
+$("change-row").onclick = () => openChangesDialog();
+$("changes-title").onclick = () => openChangesDialog();
+$("changes-title").onkeydown = (e) => {
+  if (e.key === "Enter" || e.key === " ") {
+    e.preventDefault();
+    openChangesDialog();
+  }
+};
+$("changes-close").onclick = () => $("changes-dialog").close();
+$("diff-back").onclick = () => {
+  diffSeq++;
+  showChangesList();
+};
+$("changes-dialog").addEventListener("close", () => {
+  diffSeq++;
+});
+$("sources-close").onclick = () => $("sources-dialog").close();
 $("collapse").onclick = $("expand").onclick = () => {
   $("expand").hidden = !document.body.classList.toggle("compact");
 };
@@ -2048,15 +2646,7 @@ $("archived").onclick = () => {
   archivedView = $("archived").classList.toggle("active");
   sidebar();
 };
-$("all").onclick = () => {
-  filtered = recent = archivedView = false;
-  for (const id of ["filter", "recent", "archived"])
-    $(id).classList.remove("active");
-  $("query").value = "";
-  closed.clear();
-  if ($("expand").hidden === false) $("expand").click();
-  sidebar();
-};
+$("all").onclick = () => openSourcesDialog();
 $("delete-cancel").onclick = () => {
   deleting = null;
   $("delete-dialog").close();
@@ -2072,11 +2662,6 @@ function panel(show) {
 }
 panel(innerWidth > 1110);
 $("toggle").onclick = $("right").onclick = () => panel($("details").hidden);
-$("output").onclick = $("create").onclick = () => {
-  box.value += "Create a file in this project with the following content: ";
-  box.focus();
-  resize();
-};
 $("export").onclick = async () => {
   await navigator.clipboard.writeText(
     current.messages.map((m) => m.text).join("\n\n"),
@@ -2087,6 +2672,8 @@ $("rename").onclick = () => askRename(current);
 function syncSettings() {
   const inverted = keysInverted();
   for (const [id, active] of [
+    ["progress-on", progressEnabled],
+    ["progress-off", !progressEnabled],
     ["send-queue", !inverted],
     ["send-steer", inverted],
   ]) {
@@ -2094,6 +2681,16 @@ function syncSettings() {
     $(id).setAttribute("aria-pressed", active);
   }
 }
+function setProgressEnabled(enabled) {
+  if (progressEnabled === enabled) return;
+  progressEnabled = enabled;
+  progressGeneration++;
+  localStorage.setItem("progressUpdates", enabled ? "1" : "0");
+  syncSettings();
+  if (running && running === current) messages(false);
+}
+$("progress-on").onclick = () => setProgressEnabled(true);
+$("progress-off").onclick = () => setProgressEnabled(false);
 function closeSettings() {
   $("settings-pop").classList.remove("open");
   $("settings").setAttribute("aria-expanded", "false");
@@ -2125,6 +2722,9 @@ window.addEventListener("contextmenu", (e) => {
 window.addEventListener("blur", () => {
   closeChatMenu();
   closeSettings();
+});
+window.addEventListener("focus", () => {
+  if (current?.cwd) refreshChanges(current);
 });
 window.addEventListener("resize", () => {
   closeChatMenu();

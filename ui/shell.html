@@ -8,6 +8,8 @@
     />
     <title>FreeHand Code</title>
     <link rel="stylesheet" href="layout.css" />
+    <script defer src="task-usage.js"></script>
+    <script defer src="progress.js"></script>
     <script defer src="shell.js"></script>
   </head>
   <body>
@@ -64,7 +66,7 @@
           <div id="settings-pop" class="settings-pop" role="dialog" aria-label="Settings">
             <div class="settings-title">
               <span>Settings</span>
-              <small>Keyboard</small>
+
             </div>
             <div class="setting">
               <div class="setting-head">
@@ -75,6 +77,16 @@
                 </div>
               </div>
               <small>⌘Enter does the other action.</small>
+            </div>
+            <div class="setting">
+              <div class="setting-head">
+                <span>Progress updates</span>
+                <div class="segmented" role="group" aria-label="Progress updates">
+                  <button type="button" id="progress-on">On</button>
+                  <button type="button" id="progress-off">Off</button>
+                </div>
+              </div>
+              <small>After 2 minutes, then every 90 seconds. Updates may use extra requests.</small>
             </div>
           </div>
         </div>
@@ -196,22 +208,55 @@
           hidden
         />
       </section>
-      <section id="details">
-        <button id="create" class="row">
-          Outputs
-          <div class="fill"></div>
-          ＋</button
-        ><button class="row muted" id="output">Create an output</button>
+      <section id="details" aria-label="Changes and sources">
+        <h2 class="details-heading" id="changes-title" role="button" tabindex="0" title="View changes">Changes</h2>
+        <button id="change-row" class="change-row" type="button" title="Refresh changes">
+          <span class="change-icon" data-icon="git-branch"></span>
+          <span class="change-repo" id="change-repo">No project</span>
+          <span class="change-branch" id="change-branch"></span>
+          <span class="change-stats" id="change-stats" hidden>
+            <span class="change-add" id="change-add">+0</span>
+            <span class="change-del" id="change-del">-0</span>
+          </span>
+        </button>
         <hr />
-        <button class="row" id="source">
-          Sources
-          <div class="fill"></div>
-          ＋</button
-        ><button class="row" id="folder" data-icon="folder">Open project</button
-        ><button class="row muted" id="all" data-icon="link">View all</button>
+        <div class="details-head">
+          <h2 class="details-heading">Sources</h2>
+          <button id="source" class="details-add" type="button" title="Add image source" aria-label="Add image source" data-icon="plus"></button>
+        </div>
+        <div id="source-list" class="source-list"></div>
+        <button class="row muted source-all" id="all" type="button" data-icon="link">View all</button>
       </section>
     </main>
     <div id="chat-menu" role="menu" hidden></div>
+    <dialog id="changes-dialog">
+      <div class="sources-dialog-box changes-dialog-box">
+        <div class="sources-dialog-head">
+          <button type="button" id="diff-back" aria-label="Back" data-icon="chevron-left" hidden></button>
+          <span id="diff-badge" class="diff-badge" hidden></span>
+          <strong id="changes-heading">Changes</strong>
+          <span id="diff-stats" class="diff-stats" hidden>
+            <span class="change-add" id="diff-add"></span>
+            <span class="change-del" id="diff-del"></span>
+          </span>
+          <button type="button" id="changes-close" aria-label="Close">×</button>
+        </div>
+        <div id="changes-meta" class="changes-meta"></div>
+        <div id="changes-list" class="changes-list"></div>
+        <div id="diff-view" class="diff-view" hidden>
+          <div id="diff-lines" class="diff-lines"></div>
+        </div>
+      </div>
+    </dialog>
+    <dialog id="sources-dialog">
+      <div class="sources-dialog-box">
+        <div class="sources-dialog-head">
+          <strong>Sources</strong>
+          <button type="button" id="sources-close" aria-label="Close">×</button>
+        </div>
+        <div id="sources-all" class="sources-all"></div>
+      </div>
+    </dialog>
     <dialog id="delete-dialog">
       <form method="dialog" id="delete-form">
         <p>

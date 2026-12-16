@@ -1,21 +1,8 @@
+const decide = require("./decision");
 const { credentials } = require("./usage");
 async function classify(prompt, hasImages, signal) {
   const { token } = await credentials();
-  const res = await fetch(
-    "https://opencode.ai/inference/go/systemone/v1/systemone",
-    {
-      method: "POST",
-      redirect: "error",
-      signal,
-      headers: {
-        Authorization: "Bearer " + token,
-        "Content-Type": "application/json",
-        "User-Agent": "FreeHand/0.1.5",
-      },
-      body: JSON.stringify({
-        model: "jev-1.14",
-        state: JSON.stringify({ request: prompt.slice(0, 6000), hasImages }),
-        questions: {
+  const answers = await decide(token, { request: prompt.slice(0, 6000), hasImages }, {
           simple: {
             type: "noul",
             instructions:
@@ -26,12 +13,7 @@ async function classify(prompt, hasImages, signal) {
             instructions:
               "Does this require substantial architecture, complex reasoning, deep debugging, or a broad refactor?",
           },
-        },
-      }),
-    },
-  );
-  if (!res.ok) throw Error("Decision unavailable");
-  const { answers } = await res.json();
+        }, signal);
   const hard = answers?.hard?.noul,
     simple = answers?.simple?.noul;
   if (![hard, simple].every((x) => Number.isFinite(x) && x >= 0 && x <= 1))

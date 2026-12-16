@@ -1,9 +1,10 @@
-const { app, BrowserWindow, ipcMain, dialog } = require("electron");
+const { app, BrowserWindow, ipcMain, dialog, shell } = require("electron");
 const fs = require("fs");
 const path = require("path");
 const bridge = require("./runner");
 const {ensureProjectRules} = require("./project-rules");
 const usage = require("./usage");
+const git = require("./git");
 
 const file = (n) => path.join(app.getPath("userData"), n + ".json");
 const read = (n, d) => {
@@ -144,8 +145,29 @@ const catalog = require("./models");
 const { route } = require("./auto");
 const decisions = new Set();
 ipcMain.handle("models", () => catalog.list(read, write));
+const summarizeProgress = require("./progress");
+ipcMain.handle("task-progress", (_event, data) => {
+  const session = activeSession;
+  return busy ? summarizeProgress({...data, session: activeSession, stillActive: () => busy && activeSession === session}).catch(() => undefined) : undefined;
+});
 ipcMain.handle("usage", () => usage.get());
 ipcMain.handle("version", () => require("../package.json").version);
+ipcMain.handle("git-status", async (_ev, cwd) => {
+  if (typeof cwd !== "string" || !approved.has(cwd))
+    throw Error("Please reopen the project");
+  return await git.status(cwd);
+});
+ipcMain.handle("git-diff", async (_ev, cwd, file) => {
+  if (typeof cwd !== "string" || !approved.has(cwd))
+    throw Error("Please reopen the project");
+  return await git.diff(cwd, file);
+});
+ipcMain.handle("open-external", async (_ev, url) => {
+  const target = String(url || "").trim();
+  if (!/^https?:\/\//i.test(target)) throw Error("Only web links can be opened");
+  await shell.openExternal(target);
+  return true;
+});
 ipcMain.handle("edit-queue", async (_ev, { session, cwd, queue_id, text } = {}) => {
   if (!session) throw Error("No session to edit the queue");
   if (cwd && !approved.has(cwd)) throw Error("Please reopen the project");

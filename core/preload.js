@@ -1,8 +1,12 @@
 const { contextBridge, ipcRenderer } = require("electron");
 contextBridge.exposeInMainWorld("api", {
+  summarizeProgress: data => ipcRenderer.invoke("task-progress", data),
   models: () => ipcRenderer.invoke("models"),
   usage: () => ipcRenderer.invoke("usage"),
   version: () => ipcRenderer.invoke("version"),
+  gitStatus: (cwd) => ipcRenderer.invoke("git-status", cwd),
+  gitDiff: (cwd, file) => ipcRenderer.invoke("git-diff", cwd, file),
+  openExternal: (url) => ipcRenderer.invoke("open-external", url),
   load: () => ipcRenderer.invoke("load"),
   save: (data) => ipcRenderer.invoke("save", data),
   choose: () => ipcRenderer.invoke("choose"),

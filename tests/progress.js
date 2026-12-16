@@ -1,0 +1,28 @@
+const assert = require("node:assert/strict");
+const progress = require("../ui/progress");
+const user = {role:"user", text:"تست کن", at:1000};
+const reply = {role:"assistant", steps:[{kind:"waiting",status:"running"}]};
+const check = ms => progress({messages:[user,reply]},user.at+ms);
+assert.equal(check(119999), undefined);
+reply.progress = check(120000);
+assert.match(reply.progress.text,/منتظر/);
+reply.steps = [{kind:"tool",status:"done",name:"read",at:130000},
+  {kind:"tool",status:"running",at:140000,command:"npm test -- secret"}];
+assert.equal(check(209999), undefined);
+reply.progress = check(210000);
+assert.match(reply.progress.text,/بررسی فایل‌ها.*تست/);
+assert.doesNotMatch(JSON.stringify(reply.progress.context), /secret/);
+assert.equal(reply.progress.context.recent[1].activity, "test");
+reply.steps.push({kind:"tool",status:"error",description:"Verify preferences",command:"node tests/preferences.js",output:"EACCES private-content"});
+reply.steps.push({kind:"compaction",status:"running"});
+const evidence = check(300000).context;
+assert.equal(evidence.phase, "compaction");
+assert.equal(evidence.previous, reply.progress.text);
+assert.deepEqual(evidence.recent.at(-1).signals, ["EACCES"]);
+assert.deepEqual(evidence.recent.at(-1).files, ["preferences.js"]);
+assert.doesNotMatch(JSON.stringify(evidence), /private-content/);
+reply.steps.splice(2);
+user.text="Run tests";
+assert.match(check(300000).text,/Test run/);
+reply.at=301000;
+assert.equal(check(400000), undefined);
