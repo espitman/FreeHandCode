@@ -906,6 +906,27 @@ hr {
   margin-right: var(--panel);
   min-height: 0;
 }
+#scroll-bottom {
+  position: absolute;
+  left: 50%;
+  bottom: 120px;
+  z-index: 26;
+  width: 34px;
+  height: 34px;
+  padding: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border: 1px solid #3a4a66;
+  border-radius: 50%;
+  background: #1b2740;
+  color: #cbd8ea;
+  box-shadow: 0 6px 18px #0009;
+  transform: translateX(-50%);
+}
+#scroll-bottom[hidden] { display: none; }
+#scroll-bottom:hover { background: #24345a; border-color: #4a5d80; }
+#scroll-bottom img { width: 17px; height: 17px; opacity: 0.9; }
 #messages {
   overflow: auto;
   flex: 1;

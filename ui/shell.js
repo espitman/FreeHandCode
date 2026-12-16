@@ -2383,7 +2383,13 @@ function messages(force) {
     area.append(el);
   }
   if (force || near) area.scrollTop = area.scrollHeight;
+  updateScrollBottom();
   requestAnimationFrame(updateTimelineActive);
+}
+function updateScrollBottom() {
+  const area = $("messages");
+  const gap = area.scrollHeight - area.scrollTop - area.clientHeight;
+  $("scroll-bottom").hidden = gap <= 48;
 }
 async function commitEdit(index, value, original) {
   const text = value.trim();
@@ -3095,10 +3101,23 @@ new ResizeObserver(syncTimelineHeight).observe($("messages"));
 $("messages").addEventListener(
   "scroll",
   () => {
+    updateScrollBottom();
     requestAnimationFrame(updateTimelineActive);
   },
   { passive: true },
 );
+$("scroll-bottom").addEventListener("click", () => {
+  $("messages").scrollTo({ top: $("messages").scrollHeight, behavior: "smooth" });
+});
+let scrollBottomQueued = false;
+new MutationObserver(() => {
+  if (scrollBottomQueued) return;
+  scrollBottomQueued = true;
+  requestAnimationFrame(() => {
+    scrollBottomQueued = false;
+    updateScrollBottom();
+  });
+}).observe($("messages"), { childList: true, subtree: true, characterData: true });
 window.addEventListener("resize", () => {
   hideTurnPreview();
   requestAnimationFrame(updateTimelineActive);

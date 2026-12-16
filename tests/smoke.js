@@ -631,6 +631,18 @@ app.once("browser-window-created", (_, win) => {
         const monthly=usageForecast('monthly',{percent:60,status:'ok',resetsAt:new Date(now+20*24*3600e3).toISOString()},now);
         return [hit.text==='Limit in 3h · 1h before reset'&&hit.rate==='10%/h'&&hit.hint==='10%/h of this limit',safe.text==='Safe · ≈2% left by reset'&&safe.rate==='0.4%/h',monthly.text==='Limit in 1d 16h · 18d 8h before reset'&&monthly.rate==='1%/h',usageForecast('rolling',{percent:100,status:'rate-limited',resetsAt:null},now).text===''&&usageForecast('rolling',{percent:100,status:'rate-limited',resetsAt:null},now).rate===''];
       })()`),[true,true,true,true]);
+      assert.deepEqual(await run(`(async () => {
+        const area=document.getElementById('messages'),btn=document.getElementById('scroll-bottom');
+        const wait=(ms)=>new Promise(r=>setTimeout(r,ms));
+        const hasImg=!!btn.querySelector('img');
+        const filler=document.createElement('div');filler.style.height='3000px';area.append(filler);
+        await wait(60);area.scrollTop=0;await wait(100);
+        const shown=!btn.hidden;
+        btn.click();await wait(1500);
+        const gap=area.scrollHeight-area.scrollTop-area.clientHeight;
+        filler.remove();
+        return [hasImg,shown,gap<=48,btn.hidden];
+      })()`),[true,true,true,true]);
       app.exit(0);
     } catch (e) {
       console.error(e);
