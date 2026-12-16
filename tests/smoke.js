@@ -30,6 +30,73 @@ app.once("browser-window-created", (_, win) => {
         await run("document.getElementById('app-version').textContent"),
         "v" + require("../package.json").version,
       );
+      assert.equal(
+        await run("document.body.classList.contains('booting')"),
+        false,
+      );
+      assert.equal(
+        await run("getComputedStyle(document.getElementById('boot-skeleton')).display"),
+        "none",
+      );
+      assert.deepEqual(
+        await run(`(() => {
+          document.body.classList.add("booting");
+          const main = getComputedStyle(document.getElementById("boot-skeleton"));
+          const side = getComputedStyle(document.getElementById("boot-projects"));
+          const result = [main.display, side.display, document.querySelectorAll("#boot-skeleton .boot-row").length];
+          document.body.classList.remove("booting");
+          return result;
+        })()`),
+        ["flex", "flex", 3],
+      );
+      fs.writeFileSync(path.join(temp, "report.txt"), "quarterly report\n");
+      const picked = await run("window.api.pickAttachments()");
+      assert.deepEqual(
+        picked.map((a) => [a.kind, a.name, a.path === temp || a.path.endsWith("report.txt")]),
+        [["folder", path.basename(temp), true]],
+      );
+      const info = await run(
+        "window.api.attachmentInfo([" +
+          JSON.stringify(path.join(temp, "report.txt")) +
+          "])",
+      );
+      assert.deepEqual(
+        info.map((a) => [a.kind, a.name, a.path, a.size]),
+        [["file", "report.txt", path.join(temp, "report.txt"), 17]],
+      );
+      const chips = await run(`(() => {
+        addAttachmentList([
+          { kind: "file", name: "report.txt", path: "/tmp/report.txt", size: 2048 },
+          { kind: "folder", name: "src", path: "/tmp/src", size: 0 },
+        ]);
+        const names = Array.from(
+          document.querySelectorAll("#attachments .attachment-file .attachment-name"),
+          (el) => el.textContent,
+        );
+        const payload = {
+          images: serializeAttachments(attachments),
+          files: serializeFiles(attachments),
+          persisted: cleanQueueImages(attachments),
+          hidden: document.getElementById("attachments").hidden,
+        };
+        document.querySelector("#attachments .attachment button").click();
+        const afterRemove = attachments.length;
+        attachments = [];
+        renderAttachments();
+        return { names, payload, afterRemove };
+      })()`);
+      assert.deepEqual(chips.names, ["report.txt", "src"]);
+      assert.deepEqual(chips.payload.images, []);
+      assert.deepEqual(chips.payload.files, [
+        { name: "report.txt", path: "/tmp/report.txt", kind: "file" },
+        { name: "src", path: "/tmp/src", kind: "folder" },
+      ]);
+      assert.deepEqual(chips.payload.persisted, [
+        { kind: "file", name: "report.txt", path: "/tmp/report.txt", size: 2048 },
+        { kind: "folder", name: "src", path: "/tmp/src", size: 0 },
+      ]);
+      assert.equal(chips.payload.hidden, false);
+      assert.equal(chips.afterRemove, 1);
       fs.writeFileSync(
         path.join(temp, "welcome.png"),
         (await wc.capturePage()).resize({ width: 850 }).toPNG(),
@@ -366,6 +433,19 @@ app.once("browser-window-created", (_, win) => {
         const shown=!el.hidden && el.textContent==='deepseek-v4.1-flash · High';
         current=prevCurrent; running=prevRunning; statusModel=prevModel; statusEffort=prevEffort; draw();
         return [empty,shown];
+      })()`),[true,true])
+      assert.deepEqual(await run(`(async () => {
+        const prev=current;
+        const icon=${JSON.stringify(path.join(__dirname, "..", "assets", "icon.png"))};
+        const c={cwd:current.cwd,model:current.model,title:'Image',messages:[
+          {role:'assistant',text:'before ![icon]('+icon+') after'}]};
+        chats.push(c); current=c; draw();
+        const img=document.querySelector('.assistant:last-child .body img.markdown-image');
+        for (let i=0;i<50 && img && !img.src;i++) await new Promise(r=>setTimeout(r,100));
+        const ok=!!img && img.src.startsWith('data:image/png;base64,') && img.alt==='icon' && !img.classList.contains('missing');
+        const text=document.querySelector('.assistant:last-child .body').textContent;
+        current=prev; draw();
+        return [ok, text==='before  after'];
       })()`),[true,true])
       assert.deepEqual(await run(`(() => {
         const c={cwd:current.cwd,model:current.model,title:'Timeline',messages:[

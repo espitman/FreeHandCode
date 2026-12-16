@@ -583,13 +583,28 @@ function makeSourceThumb(src) {
 }
 function addAttachmentSources(chat, list) {
   for (const item of list || []) {
+    const kind = attachmentKind(item);
     const clipboard = item.origin === "clipboard";
     const added = addSource(chat, {
       type: clipboard ? "clipboard" : "file",
-      title: item.name || (clipboard ? "Clipboard image" : "Image"),
-      detail: clipboard ? "Clipboard image" : "Image attachment",
+      title:
+        item.name ||
+        (clipboard
+          ? "Clipboard image"
+          : kind === "folder"
+            ? "Folder"
+            : kind === "image"
+              ? "Image"
+              : "File"),
+      detail: clipboard
+        ? "Clipboard image"
+        : kind === "folder"
+          ? "Folder attachment"
+          : kind === "image"
+            ? "Image attachment"
+            : "File attachment",
     });
-    if (!added || !item.src) continue;
+    if (!added || kind !== "image" || !item.src) continue;
     const source = added;
     makeSourceThumb(item.src).then((thumb) => {
       if (!thumb || !chat.sources?.includes(source)) return;
@@ -679,7 +694,7 @@ function renderSources() {
   if (!sources.length) {
     const empty = document.createElement("div");
     empty.className = "source-empty";
-    empty.textContent = "Clipboard images and web searches appear here.";
+    empty.textContent = "Attached files, clipboard images and web searches appear here.";
     list.append(empty);
   } else {
     for (const source of sources.slice(-4).reverse())
@@ -1038,12 +1053,113 @@ function draw() {
   renderWaiting();
 }
 const IMAGES_MAX = 8;
+const FILES_MAX = 20;
 const IMAGE_MAX_BYTES = 4 * 1024 * 1024;
+function attachmentKind(a) {
+  return a?.kind || "image";
+}
+function formatAttachmentSize(size) {
+  const n = Number(size);
+  if (!Number.isFinite(n) || n <= 0) return "";
+  if (n < 1024) return n + " B";
+  if (n < 1024 * 1024) return Math.round(n / 1024) + " KB";
+  return (n / (1024 * 1024)).toFixed(n < 10 * 1024 * 1024 ? 1 : 0) + " MB";
+}
 function attachmentSrc(a) {
   return a.src || `data:${a.type || "image/png"};base64,${a.data || ""}`;
 }
+function imageNode(alt, src) {
+  const img = document.createElement("img");
+  img.className = "markdown-image";
+  img.alt = alt || "";
+  img.loading = "lazy";
+  const spec = src.trim().replace(/^<|>$/g, "");
+  img.onclick = () => {
+    if (img.src) openImagePreview(img.src, img.alt);
+  };
+  api.readImage(spec, current?.cwd || "")
+    .then((url) => {
+      if (url) img.src = url;
+      else img.classList.add("missing");
+    })
+    .catch(() => img.classList.add("missing"));
+  return img;
+}
+function openImagePreview(src, alt) {
+  const overlay = document.createElement("div");
+  overlay.className = "image-lightbox";
+  overlay.setAttribute("role", "dialog");
+  overlay.setAttribute("aria-label", alt || "Image preview");
+  const pic = document.createElement("img");
+  pic.src = src;
+  pic.alt = alt || "";
+  overlay.append(pic);
+  const close = () => {
+    overlay.remove();
+    document.removeEventListener("keydown", onKey);
+  };
+  const onKey = (e) => {
+    if (e.key === "Escape") close();
+  };
+  overlay.onclick = close;
+  document.addEventListener("keydown", onKey);
+  document.body.append(overlay);
+}
+function attachmentNode(a) {
+  const kind = attachmentKind(a);
+  if (kind === "image") {
+    const img = document.createElement("img");
+    img.src = attachmentSrc(a);
+    img.alt = a.name || "Image";
+    img.title = a.name || "Image";
+    return img;
+  }
+  const chip = document.createElement("span");
+  chip.className = "attachment-file";
+  chip.title = [a.path || a.name || "", formatAttachmentSize(a.size)]
+    .filter(Boolean)
+    .join("\n");
+  chip.append(icon(kind === "folder" ? "folder" : "file-text"));
+  const name = document.createElement("span");
+  name.className = "attachment-name";
+  name.textContent = a.name || (kind === "folder" ? "Folder" : "File");
+  chip.append(name);
+  return chip;
+}
 function serializeAttachments(list) {
-  return list.map((a) => ({ name: a.name || "image", data: a.data }));
+  return (list || [])
+    .filter((a) => attachmentKind(a) === "image" && a.data)
+    .map((a) => ({ name: a.name || "image", data: a.data }));
+}
+function serializeFiles(list) {
+  return (list || [])
+    .filter((a) => attachmentKind(a) !== "image" && a.path)
+    .map((a) => ({
+      name: a.name || "file",
+      path: a.path,
+      kind: attachmentKind(a),
+    }));
+}
+function cleanAttachments(list) {
+  return (list || [])
+    .filter((a) => a && typeof a === "object")
+    .map((a) => {
+      const kind = attachmentKind(a);
+      if (kind === "image")
+        return {
+          kind: "image",
+          name: a.name || "image",
+          type: a.type || "image/png",
+          data: a.data || "",
+          ...(a.src ? { src: a.src } : {}),
+        };
+      return {
+        kind,
+        name: a.name || (kind === "folder" ? "Folder" : "File"),
+        path: a.path || "",
+        ...(Number.isFinite(Number(a.size)) ? { size: Number(a.size) } : {}),
+      };
+    });
 }
 function renderAttachments() {
   const boxEl = $("attachments");
@@ -1052,23 +1168,43 @@ function renderAttachments() {
   attachments.forEach((a, index) => {
     const item = document.createElement("div");
     item.className = "attachment";
-    const img = document.createElement("img");
-    img.src = attachmentSrc(a);
-    img.alt = a.name || "Image";
-    img.title = a.name || "Image";
     const remove = document.createElement("button");
     remove.type = "button";
     remove.textContent = "×";
-    remove.title = "Remove image";
-    remove.setAttribute("aria-label", "Remove image");
+    remove.title = "Remove attachment";
+    remove.setAttribute("aria-label", "Remove attachment");
     remove.onclick = () => {
       attachments.splice(index, 1);
       renderAttachments();
       box.focus();
     };
-    item.append(img, remove);
+    item.append(attachmentNode(a), remove);
     boxEl.append(item);
   });
+}
+function addAttachmentList(list) {
+  let changed = false;
+  let note = "";
+  for (const a of list || []) {
+    if (!a) continue;
+    const kind = attachmentKind(a);
+    const images = attachments.filter((x) => attachmentKind(x) === "image").length;
+    const files = attachments.length - images;
+    if (kind === "image" && images >= IMAGES_MAX) {
+      note = `Maximum ${IMAGES_MAX} images per message`;
+      continue;
+    }
+    if (kind !== "image" && files >= FILES_MAX) {
+      note = `Maximum ${FILES_MAX} files and folders per message`;
+      continue;
+    }
+    attachments.push(a);
+    changed = true;
+  }
+  if (note) status(note);
+  if (changed) renderAttachments();
+  box.focus();
+  return changed;
 }
 function readImageFile(file, origin = "file") {
   return new Promise((resolve, reject) => {
@@ -1091,6 +1227,7 @@ function readImageFile(file, origin = "file") {
       }
       const ext = type.split("/")[1].replace("jpeg", "jpg");
       resolve({
+        kind: "image",
         name:
           origin === "clipboard"
             ? `clipboard-${Date.now()}.${ext}`
@@ -1105,27 +1242,40 @@ function readImageFile(file, origin = "file") {
   });
 }
 async function addFiles(files, origin = "file") {
-  const list = Array.from(files || []).filter(
-    (file) => file && (file.type || "").startsWith("image/"),
-  );
+  const list = Array.from(files || []).filter(Boolean);
   if (!list.length) return;
-  const remaining = IMAGES_MAX - attachments.length;
-  if (remaining <= 0) {
-    return status(`Maximum ${IMAGES_MAX} images per message`);
-  }
-  for (const file of list.slice(0, remaining)) {
+  for (const file of list) {
+    if ((file.type || "").startsWith("image/")) {
+      try {
+        if (file.size > IMAGE_MAX_BYTES)
+          throw Error("Each image must be under 4 MB");
+        addAttachmentList([await readImageFile(file, origin)]);
+      } catch (e) {
+        status(e.message);
+      }
+      continue;
+    }
+    const path =
+      typeof api.pathForFile === "function" ? api.pathForFile(file) : "";
+    if (!path) {
+      status("Only images can be pasted from the clipboard");
+      continue;
+    }
     try {
-      if (file.size > IMAGE_MAX_BYTES)
-        throw Error("Each image must be under 4 MB");
-      attachments.push(await readImageFile(file, origin));
+      const [item] = await api.attachmentInfo([path]);
+      if (item) addAttachmentList([item]);
     } catch (e) {
-      status(e.message);
+      status(e.message || "Could not read attachment");
     }
   }
-  if (list.length > remaining)
-    status(`Maximum ${IMAGES_MAX} images per message`);
-  renderAttachments();
-  box.focus();
+}
+async function pickAttachments() {
+  try {
+    const list = await api.pickAttachments();
+    if (list?.length) addAttachmentList(list);
+  } catch (e) {
+    status(e.message || "Could not read attachments");
+  }
 }
 function keysInverted() {
   return localStorage.getItem("swapSendKeys") === "1";
@@ -1316,13 +1466,7 @@ function renderWaiting() {
       if (item.images?.length) {
         const pics = document.createElement("span");
         pics.className = "waiting-images";
-        for (const a of item.images.slice(0, 4)) {
-          const img = document.createElement("img");
-          img.src = attachmentSrc(a);
-          img.alt = a.name || "Image";
-          img.title = a.name || "Image";
-          pics.append(img);
-        }
+        for (const a of item.images.slice(0, 4)) pics.append(attachmentNode(a));
         row.append(pics);
       }
       if (index === 0 && list.length > 1) {
@@ -1418,12 +1562,15 @@ function syncWaiting(chat, state) {
           ? x.id === entry.id
           : x.text === entry.text && x.mode === mode,
       );
-      const local = localPending.get(entry.text + "\0" + mode);
+      const local = localPending.get((entry.text || "(see the attachment)") + "\0" + mode);
+      const files = Array.isArray(entry.files)
+        ? cleanAttachments(entry.files)
+        : [];
       return {
         id: entry.id || old?.id || localQueueId(),
         text: entry.text,
         mode,
-        images: old?.images?.length ? old.images : local || [],
+        images: old?.images?.length ? old.images : local || files,
       };
     }),
   );
@@ -1442,17 +1589,13 @@ function dropWaiting(chat, ev) {
     index = list.findIndex((x) => x.text === ev.text);
   if (index < 0) return null;
   const removed = list.splice(index, 1)[0];
-  const key = removed.text + "\0" + (removed.mode || "steer");
+  const key = (removed.text || "(see the attachment)") + "\0" + (removed.mode || "steer");
   if (localPending.get(key) === removed.images) localPending.delete(key);
   persistQueue(chat);
   return removed;
 }
 function cleanQueueImages(images) {
-  return (images || []).map((a) => ({
-    name: a.name || "image",
-    type: a.type || "image/png",
-    data: a.data || "",
-  }));
+  return cleanAttachments(images);
 }
 function persistQueue(chat) {
   if (!chat) return;
@@ -1945,13 +2088,7 @@ function messages(force) {
       if (m.images?.length) {
         const pics = document.createElement("div");
         pics.className = "message-images";
-        for (const a of m.images) {
-          const img = document.createElement("img");
-          img.src = attachmentSrc(a);
-          img.alt = a.name || "Image";
-          img.title = a.name || "Image";
-          pics.append(img);
-        }
+        for (const a of m.images) pics.append(attachmentNode(a));
         bubble.append(pics);
       }
       if (m.text) bubble.append(document.createTextNode(m.text));
@@ -2027,8 +2164,15 @@ function messages(force) {
       const body = document.createElement("div");
       body.className = "body";
       for (const part of m.text.split(
-        /(`{3}[\s\S]*?`{3}|`[^`\n]+`|\*\*[^*]+\*\*)/g,
+        /(`{3}[\s\S]*?`{3}|`[^`\n]+`|\*\*[^*]+\*\*|!\[[^\]]*\]\([^)]+\))/g,
       )) {
+        if (part.startsWith("![") && part.endsWith(")")) {
+          const image = /^!\[([^\]]*)\]\(([^)\s]+)(?:\s+"[^"]*")?\)$/.exec(part);
+          if (image) {
+            body.append(imageNode(image[1], image[2]));
+            continue;
+          }
+        }
         const n = part.startsWith("```")
           ? 3
           : part.startsWith("**")
@@ -2134,7 +2278,7 @@ async function send(mode) {
     save();
     const outgoing = attachments;
     addAttachmentSources(c, outgoing);
-    const key = (prompt || "(see the image)") + "\0" + mode;
+    const key = (prompt || "(see the attachment)") + "\0" + mode;
     if (outgoing.length) localPending.set(key, outgoing);
     box.value = "";
     attachments = [];
@@ -2149,6 +2293,7 @@ async function send(mode) {
         effort: effortPicker.value,
         mode,
         images: serializeAttachments(outgoing),
+        files: serializeFiles(outgoing),
       });
     } catch (e) {
       if (outgoing.length) localPending.delete(key);
@@ -2185,7 +2330,7 @@ async function send(mode) {
   resize();
   renderAttachments();
   if (!c.messages.length && c.title === "New chat")
-    c.title = (prompt || "Image").slice(0, 55);
+    c.title = (prompt || "Attachment").slice(0, 55);
   const userMessage = { role: "user", text: prompt, at: Date.now() };
   if (outgoing.length) userMessage.images = outgoing;
   c.messages.push(userMessage, {
@@ -2209,6 +2354,7 @@ async function send(mode) {
       effort: c.efforts?.[c.model] || "",
       mode: "steer",
       images: serializeAttachments(outgoing),
+      files: serializeFiles(outgoing),
     });
     if (res.session && !c.session) {
       c.session = res.session;
@@ -2228,7 +2374,7 @@ async function resumeChatQueue(chat, items) {
     chat.efforts?.[model] || localStorage.getItem("effort:" + model) || "";
   for (const item of rest) {
     if (!item.images?.length) continue;
-    const key = (item.text || "(see the image)") + "\0" + (item.mode || "steer");
+    const key = (item.text || "(see the attachment)") + "\0" + (item.mode || "steer");
     localPending.set(key, item.images);
   }
   addAttachmentSources(chat, outgoing);
@@ -2237,7 +2383,7 @@ async function resumeChatQueue(chat, items) {
   statusModel = model === "auto" ? "" : model;
   statusEffort = model === "auto" ? "" : effort;
   if (!chat.messages.length && chat.title === "New chat")
-    chat.title = (first.text || "Image").slice(0, 55);
+    chat.title = (first.text || "Attachment").slice(0, 55);
   const userMessage = { role: "user", text: first.text || "", at: Date.now() };
   if (outgoing.length) userMessage.images = outgoing;
   chat.messages.push(userMessage, {
@@ -2259,6 +2405,7 @@ async function resumeChatQueue(chat, items) {
       effort,
       mode: "steer",
       images: serializeAttachments(outgoing),
+      files: serializeFiles(outgoing),
     });
     if (res.session && !chat.session) {
       chat.session = res.session;
@@ -2279,7 +2426,7 @@ async function resumeChatQueue(chat, items) {
     const item = rest[i];
     const pics = cleanQueueImages(item.images);
     const mode = item.mode === "queue" ? "queue" : "steer";
-    const key = (item.text || "(see the image)") + "\0" + mode;
+    const key = (item.text || "(see the attachment)") + "\0" + mode;
     try {
       await api.send({
         cwd: chat.cwd,
@@ -2289,6 +2436,7 @@ async function resumeChatQueue(chat, items) {
         effort,
         mode,
         images: serializeAttachments(pics),
+        files: serializeFiles(pics),
       });
     } catch (e) {
       if (pics.length) localPending.delete(key);
@@ -2520,10 +2668,12 @@ function eventReceived(e) {
       const last = c.messages.at(-1);
       if (last && last.role === "assistant" && !last.text) c.messages.pop();
       const removed = dropWaiting(c, e);
+      const files = Array.isArray(e.files) ? cleanAttachments(e.files) : [];
       const userMessage = { role: "user", text: e.text, queued: !!e.queued, at: Date.now() };
       if (e.model) userMessage.model = e.model;
       if (e.effort) userMessage.effort = e.effort;
       if (removed?.images?.length) userMessage.images = removed.images;
+      else if (files.length) userMessage.images = files;
       c.messages.push(userMessage);
       if (current === c) {
         waitingExpanded = false;
@@ -2629,13 +2779,26 @@ box.onkeydown = (e) => {
   }
 };
 $("send").onclick = () => send();
-$("attach").onclick = () => $("image-input").click();
+$("attach").onclick = () => pickAttachments();
 $("image-input").onchange = () => {
   const input = $("image-input");
   const files = Array.from(input.files || []);
   input.value = "";
   addFiles(files, "file");
 };
+for (const type of ["dragenter", "dragover"]) {
+  $("composer").addEventListener(type, (e) => {
+    if (!Array.from(e.dataTransfer?.types || []).includes("Files")) return;
+    e.preventDefault();
+    e.dataTransfer.dropEffect = "copy";
+  });
+}
+$("composer").addEventListener("drop", (e) => {
+  const files = Array.from(e.dataTransfer?.files || []);
+  if (!files.length) return;
+  e.preventDefault();
+  addFiles(files, "file");
+});
 box.addEventListener("paste", (e) => {
   const items = Array.from(e.clipboardData?.items || []);
   const files = items
@@ -2650,8 +2813,8 @@ box.addEventListener("paste", (e) => {
   addFiles(files, "clipboard");
 });
 $("new").onclick = () => create(current?.cwd);
-for (const id of ["choose", "open", "plus"]) $(id).onclick = () => create();
-$("source").onclick = () => $("image-input").click();
+for (const id of ["choose", "open"]) $(id).onclick = () => create();
+$("source").onclick = () => pickAttachments();
 $("change-row").onclick = () => openChangesDialog();
 $("changes-title").onclick = () => openChangesDialog();
 $("changes-title").onkeydown = (e) => {
@@ -2938,6 +3101,10 @@ setInterval(() => refreshUsage(true), 60000);
 document.addEventListener("visibilitychange", () => {
   if (!document.hidden) refreshUsage();
 });
+function finishBoot() {
+  document.body.classList.remove("booting");
+}
+const bootTimer = setTimeout(finishBoot, 8000);
 api
   .load()
   .then((data) => {
@@ -2962,4 +3129,8 @@ api
       })
       .catch(() => {});
   })
-  .catch((e) => status(e.message));
+  .catch((e) => status(e.message))
+  .finally(() => {
+    clearTimeout(bootTimer);
+    finishBoot();
+  });

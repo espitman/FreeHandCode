@@ -873,6 +873,42 @@ hr {
 .message.assistant {
   line-height: 1.92;
 }
+.body img.markdown-image {
+  display: block;
+  width: auto;
+  height: auto;
+  max-width: 50%;
+  max-height: 68vh;
+  margin: 10px 0;
+  border: 1px solid #242f42;
+  border-radius: 12px;
+  background: #0d121d;
+  cursor: zoom-in;
+}
+.body img.markdown-image.missing {
+  display: none;
+}
+.image-lightbox {
+  position: fixed;
+  inset: 0;
+  z-index: 200;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 24px;
+  background: rgba(5, 9, 16, 0.86);
+  cursor: zoom-out;
+  backdrop-filter: blur(6px);
+}
+.image-lightbox img {
+  max-width: 94vw;
+  max-height: 92vh;
+  width: auto;
+  height: auto;
+  border: 1px solid #35435a;
+  border-radius: 16px;
+  box-shadow: 0 24px 80px rgba(0, 0, 0, 0.6);
+}
 .message.user {
   margin-left: auto;
   max-width: 85%;
@@ -1150,6 +1186,55 @@ hr {
   border: 1px solid #2b384e;
   filter: none;
   opacity: 1;
+}
+.attachment-file {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+  max-width: 220px;
+  height: 56px;
+  padding: 0 12px;
+  border-radius: 10px;
+  border: 1px solid #2b384e;
+  background: #101827;
+  color: #c1cfe4;
+  font-size: 12px;
+}
+.attachment-file img {
+  width: 15px;
+  height: 15px;
+  border: 0;
+  flex: none;
+}
+.attachment-file .attachment-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.message-images .attachment-file {
+  height: 36px;
+  max-width: 240px;
+  border-radius: 9px;
+  background: #151f30;
+}
+.message-images .attachment-file img,
+.waiting-images .attachment-file img {
+  width: 13px;
+  height: 13px;
+  max-width: none;
+  max-height: none;
+  border: 0;
+  border-radius: 0;
+  object-fit: contain;
+}
+.waiting-images .attachment-file {
+  height: 22px;
+  max-width: 150px;
+  padding: 0 7px;
+  gap: 4px;
+  border-radius: 5px;
+  font-size: 11px;
 }
 .attachment button {
   position: absolute;
@@ -1874,3 +1959,105 @@ input::placeholder {
 }
 
 .settings-pop .setting + .setting { margin-top: 14px; }
+
+
+/* First-paint skeleton while chats load from disk. */
+#boot-projects,
+#boot-skeleton {
+  display: none;
+}
+body.booting #boot-projects {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px 16px 6px;
+}
+#boot-projects span {
+  display: block;
+  height: 10px;
+  border-radius: 5px;
+  background: #1c2940;
+  animation: boot-pulse 1.4s ease-in-out infinite;
+}
+#boot-projects .boot-side-head {
+  width: 42%;
+  height: 8px;
+  opacity: 0.7;
+}
+#boot-projects .w1 { width: 86%; }
+#boot-projects .w2 { width: 72%; }
+#boot-projects .w3 { width: 80%; }
+body.booting #boot-skeleton {
+  display: flex;
+  flex-direction: column;
+  gap: 26px;
+  position: absolute;
+  top: 50px;
+  left: max(64px, calc((100% - 700px) / 2));
+  right: max(28px, calc((100% - 700px) / 2));
+  bottom: 128px;
+  padding: 10px 0;
+  overflow: hidden;
+  pointer-events: none;
+  z-index: 4;
+}
+body.booting #welcome,
+body.booting #projects {
+  visibility: hidden;
+}
+.boot-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+}
+.boot-row.user {
+  justify-content: flex-end;
+}
+.boot-avatar,
+.boot-pill,
+.boot-bubble span {
+  display: block;
+  background: #1c2940;
+  animation: boot-pulse 1.4s ease-in-out infinite;
+}
+.boot-avatar {
+  width: 26px;
+  height: 26px;
+  flex: none;
+  border-radius: 8px;
+}
+.boot-bubble {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 10px;
+  max-width: 560px;
+  padding-top: 5px;
+}
+.boot-bubble span {
+  height: 10px;
+  border-radius: 5px;
+}
+.boot-bubble .b1 { width: 92%; }
+.boot-bubble .b2 { width: 76%; }
+.boot-bubble .b3 { width: 48%; }
+.boot-bubble .b4 { width: 86%; }
+.boot-bubble .b5 { width: 61%; }
+.boot-pill {
+  width: min(240px, 55%);
+  height: 36px;
+  border-radius: 12px;
+}
+@keyframes boot-pulse {
+  0%, 100% { opacity: 0.42; }
+  50% { opacity: 0.85; }
+}
+@media (prefers-reduced-motion: reduce) {
+  #boot-projects span,
+  .boot-avatar,
+  .boot-pill,
+  .boot-bubble span {
+    animation: none;
+    opacity: 0.65;
+  }
+}

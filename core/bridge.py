@@ -42,6 +42,103 @@ def read_project_rules(cwd):
     return rules.strip()
 
 
+ATTACHMENTS_MAX = 20
+
+
+def normalize_files(raw):
+    """Validate attached local paths; only files and folders the app chose."""
+    if raw is None:
+        return []
+    if not isinstance(raw, list):
+        raise RuntimeError("files must be a list")
+    if len(raw) > ATTACHMENTS_MAX:
+        raise RuntimeError(f"At most {ATTACHMENTS_MAX} files and folders per message.")
+    out = []
+    for item in raw:
+        if not isinstance(item, dict):
+            continue
+        raw_path = item.get("path")
+        if not isinstance(raw_path, str) or not raw_path.strip():
+            continue
+        full = os.path.abspath(os.path.expanduser(raw_path))
+        name = str(item.get("name") or os.path.basename(full) or full)
+        try:
+            info = os.stat(full)
+        except OSError as exc:
+            raise RuntimeError(f"Could not attach {name}: {exc.strerror or exc}") from exc
+        kind = "folder" if stat.S_ISDIR(info.st_mode) else "file" if stat.S_ISREG(info.st_mode) else ""
+        if not kind:
+            raise RuntimeError("Only files and folders can be attached: " + name)
+        out.append({"name": name, "path": full, "kind": kind})
+    return out
+
+
+def with_files(text, files):
+    """Give the model the local paths of the user's attached files and folders."""
+    if not files:
+        return text
+    base = str(text or "").strip() or "Please inspect the attached items."
+    lines = ["The user attached these local paths to this message. "
+             "Use your file tools to inspect them when relevant:"]
+    for item in files:
+        lines.append(f"- {item['kind']}: {json.dumps(item['path'], ensure_ascii=False)}")
+    return base + "\n\n<attachments>\n" + "\n".join(lines) + "\n</attachments>"
+
+
+def remember_display(ctl, sent, shown, files):
+    if not files:
+        return
+    table = getattr(ctl, "_attachment_display", None)
+    if table is None:
+        table = {}
+        ctl._attachment_display = table
+    table[sent] = {"text": shown, "files": [{k: f[k] for k in ("name", "path", "kind")} for f in files]}
+    while len(table) > 200:
+        table.pop(next(iter(table)))
+
+
+def map_queue_state(ctl, state):
+    table = getattr(ctl, "_attachment_display", {})
+    if not table or not isinstance(state, dict):
+        return state
+    out = dict(state)
+    if isinstance(out.get("queued"), list):
+        out["queued"] = [table.get(t, {}).get("text", t) for t in out["queued"]]
+    if isinstance(out.get("queued_messages"), list):
+        entries = []
+        for e in out["queued_messages"]:
+            info = table.get(e.get("text")) if isinstance(e, dict) else None
+            entries.append({**e, "text": info["text"], "files": info["files"]} if info else e)
+        out["queued_messages"] = entries
+    return out
+
+
+def annotate_event(ctl, ev):
+    table = getattr(ctl, "_attachment_display", {})
+    if not table:
+        return ev
+    kind = ev.get("type")
+    if kind == "user":
+        info = table.get(ev.get("text", ""))
+        if info:
+            return {**ev, "text": info["text"], "files": info["files"]}
+    elif kind in ("queue_changed", "unqueued", "compaction", "compaction_failed", "transcript_edit"):
+        if isinstance(ev.get("state"), dict):
+            ev = {**ev, "state": map_queue_state(ctl, ev["state"])}
+        if kind == "unqueued" and isinstance(ev.get("text"), str):
+            info = table.get(ev["text"])
+            if info:
+                ev = {**ev, "text": info["text"]}
+    elif kind == "returned":
+        if isinstance(ev.get("texts"), list):
+            ev = {**ev, "texts": [table.get(t, {}).get("text", t) for t in ev["texts"]]}
+    elif kind == "turn_end":
+        for key in ("not_sent", "give_back"):
+            if isinstance(ev.get(key), list):
+                ev = {**ev, key: [table.get(t, {}).get("text", t) for t in ev[key]]}
+    return ev
+
+
 def with_rules(body, rules):
     # Only alter the outbound copy. History, rewinds and summaries stay clean.
     if not rules:
@@ -204,6 +301,7 @@ def make_controller(d, cwd):
         if ev.get("type") == "user" and not ev.get("queued") and getattr(ctl, "_suppress_user", False):
             ctl._suppress_user = False
             return
+        ev = annotate_event(ctl, ev)
         if ev.get("type") == "user":
             model = ctl.pending.get("model") or ctl.agent.cfg.get("model") or ""
             effort = ctl.pending.get("reasoning_effort") or ctl.agent.cfg.get("reasoning_effort") or ""
@@ -328,6 +426,7 @@ def handle(msg):
             if text is None:
                 text = msg.get("prompt")
             mode = msg.get("mode") or "steer"
+            files = normalize_files(msg.get("files"))
             raw_images = msg.get("images") or []
             if not isinstance(raw_images, list):
                 raise RuntimeError("images must be a list")
@@ -363,6 +462,9 @@ def handle(msg):
             if Path(cwd).resolve() != ctl.cwd.resolve():
                 raise ValueError("Session belongs to a different project")
             ctl.project_rules = rules
+            shown = text or ""
+            outgoing = with_files(shown, files)
+            remember_display(ctl, outgoing, shown, files)
             if not ctl.busy:
                 write_config(ctl, model, effort)
                 ctl._suppress_user = True
@@ -375,7 +477,7 @@ def handle(msg):
                 if effort:
                     ctl.configure("reasoning_effort", effort)
             try:
-                result = ctl.send(text or "", images or None, mode=mode)
+                result = ctl.send(outgoing, images or None, mode=mode)
             except Exception:
                 if not ctl.busy:
                     ctl._suppress_user = False

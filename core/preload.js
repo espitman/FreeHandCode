@@ -1,4 +1,4 @@
-const { contextBridge, ipcRenderer } = require("electron");
+const { contextBridge, ipcRenderer, webUtils } = require("electron");
 contextBridge.exposeInMainWorld("api", {
   summarizeProgress: data => ipcRenderer.invoke("task-progress", data),
   models: () => ipcRenderer.invoke("models"),
@@ -10,6 +10,16 @@ contextBridge.exposeInMainWorld("api", {
   load: () => ipcRenderer.invoke("load"),
   save: (data) => ipcRenderer.invoke("save", data),
   choose: () => ipcRenderer.invoke("choose"),
+  pickAttachments: () => ipcRenderer.invoke("pick-attachments"),
+  attachmentInfo: (paths) => ipcRenderer.invoke("attachment-info", paths),
+  readImage: (src, cwd) => ipcRenderer.invoke("read-image", src, cwd),
+  pathForFile: (file) => {
+    try {
+      return webUtils.getPathForFile(file) || "";
+    } catch {
+      return "";
+    }
+  },
   send: (data) => ipcRenderer.invoke("send", data),
   stop: () => ipcRenderer.invoke("stop"),
   unqueue: (data) => ipcRenderer.invoke("unqueue", data),

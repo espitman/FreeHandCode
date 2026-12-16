@@ -12,7 +12,7 @@
     <script defer src="progress.js"></script>
     <script defer src="shell.js"></script>
   </head>
-  <body>
+  <body class="booting">
     <aside>
       <header>
         <button
@@ -46,6 +46,13 @@
           Open project
         </button>
       </nav>
+      <div id="boot-projects" aria-hidden="true">
+        <span class="boot-side-head"></span>
+        <span class="boot-side-row w1"></span>
+        <span class="boot-side-row w2"></span>
+        <span class="boot-side-row w3"></span>
+        <span class="boot-side-row w2"></span>
+      </div>
       <div id="projects"></div>
       <button class="row" id="recent" data-icon="chevron-right">Recents</button
       ><button class="row" id="archived" data-icon="archive">Archived</button>
@@ -156,6 +163,23 @@
       <section id="workspace">
         <div id="timeline" role="navigation" aria-label="Conversation timeline"></div>
         <div id="turn-preview" hidden></div>
+        <div id="boot-skeleton" aria-hidden="true">
+          <div class="boot-row">
+            <span class="boot-avatar"></span>
+            <div class="boot-bubble">
+              <span class="b1"></span><span class="b2"></span><span class="b3"></span>
+            </div>
+          </div>
+          <div class="boot-row user">
+            <span class="boot-pill"></span>
+          </div>
+          <div class="boot-row">
+            <span class="boot-avatar"></span>
+            <div class="boot-bubble">
+              <span class="b4"></span><span class="b5"></span>
+            </div>
+          </div>
+        </div>
         <div id="messages"></div>
         <div id="welcome">
           What will you build?<button id="choose" data-icon="folder">
@@ -176,12 +200,11 @@
             aria-label="Message"
           ></textarea>
           <div class="toolbar">
-            <button id="plus" data-icon="plus" title="Open project"></button
-            ><button
+            <button
               id="attach"
               data-icon="image-plus"
-              title="Add images"
-              aria-label="Add images"
+              title="Attach files or folders"
+              aria-label="Attach files or folders"
             ></button
             ><span
               class="access"
@@ -222,7 +245,7 @@
         <hr />
         <div class="details-head">
           <h2 class="details-heading">Sources</h2>
-          <button id="source" class="details-add" type="button" title="Add image source" aria-label="Add image source" data-icon="plus"></button>
+          <button id="source" class="details-add" type="button" title="Attach files or folders" aria-label="Attach files or folders" data-icon="plus"></button>
         </div>
         <div id="source-list" class="source-list"></div>
         <button class="row muted source-all" id="all" type="button" data-icon="link">View all</button>

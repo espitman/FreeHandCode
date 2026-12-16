@@ -157,6 +157,85 @@ ipcMain.handle("choose", async () => {
   return folder;
 });
 
+const ATTACHMENT_TYPES = {
+  ".png": "image/png",
+  ".jpg": "image/jpeg",
+  ".jpeg": "image/jpeg",
+  ".gif": "image/gif",
+  ".webp": "image/webp",
+};
+function describeAttachment(filePath) {
+  const full = path.resolve(String(filePath || ""));
+  const name = path.basename(full) || full;
+  let info;
+  try {
+    info = fs.statSync(full);
+  } catch (e) {
+    throw Error("Could not attach " + name + ": " + (e.code === "ENOENT" ? "not found" : e.message));
+  }
+  if (info.isDirectory()) return { kind: "folder", name, path: full, size: 0 };
+  if (!info.isFile()) throw Error("Only files and folders can be attached: " + name);
+  const type = ATTACHMENT_TYPES[path.extname(full).toLowerCase()] || "";
+  if (type && info.size <= 4 * 1024 * 1024) {
+    let data;
+    try {
+      data = fs.readFileSync(full).toString("base64");
+    } catch (e) {
+      throw Error("Could not read " + name + ": " + e.message);
+    }
+    return {
+      kind: "image",
+      name,
+      path: full,
+      size: info.size,
+      type,
+      data,
+      src: "data:" + type + ";base64," + data,
+    };
+  }
+  return { kind: "file", name, path: full, size: info.size };
+}
+async function describePaths(paths) {
+  if (!Array.isArray(paths) || paths.length > 50) throw Error("Too many attachments");
+  const out = [];
+  for (const filePath of paths) out.push(describeAttachment(filePath));
+  return out;
+}
+ipcMain.handle("pick-attachments", async () => {
+  const r = await dialog.showOpenDialog(win, {
+    properties: ["openFile", "openDirectory", "multiSelections"],
+  });
+  if (r.canceled || !r.filePaths.length) return [];
+  return await describePaths(r.filePaths);
+});
+ipcMain.handle("attachment-info", async (_ev, paths) => await describePaths(paths));
+const imageTypes = {
+  ".png": "image/png",
+  ".jpg": "image/jpeg",
+  ".jpeg": "image/jpeg",
+  ".gif": "image/gif",
+  ".webp": "image/webp",
+  ".avif": "image/avif",
+  ".bmp": "image/bmp",
+  ".svg": "image/svg+xml",
+};
+ipcMain.handle("read-image", (_ev, src, cwd) => {
+  let spec = String(src || "").trim();
+  if (!spec) throw Error("No image path");
+  if (/^data:image\//i.test(spec)) return spec;
+  if (spec.startsWith("file://"))
+    spec = decodeURIComponent(spec.slice("file://".length));
+  const full = path.isAbsolute(spec)
+    ? spec
+    : path.resolve(typeof cwd === "string" && cwd ? cwd : app.getPath("home"), spec);
+  const type = imageTypes[path.extname(full).toLowerCase()];
+  if (!type) throw Error("Not an image: " + path.basename(full));
+  const info = fs.statSync(full);
+  if (!info.isFile()) throw Error("Not a file: " + path.basename(full));
+  if (info.size > 20 * 1024 * 1024) throw Error("Image is too large");
+  return "data:" + type + ";base64," + fs.readFileSync(full).toString("base64");
+});
+
 const catalog = require("./models");
 const { route } = require("./auto");
 const decisions = new Set();
@@ -204,7 +283,7 @@ ipcMain.handle(
   "send",
   async (
     _ev,
-    { cwd, prompt, session, model, effort, mode = "steer", images } = {},
+    { cwd, prompt, session, model, effort, mode = "steer", images, files } = {},
   ) => {
     if (!approved.has(cwd)) throw Error("Please reopen the project");
     ensureProjectRules(cwd);
@@ -247,6 +326,7 @@ ipcMain.handle(
         effort,
         mode,
         images,
+        files,
       });
       if (r.session) activeSession = r.session;
       return { ok: true, session: r.session, result: r.result };
