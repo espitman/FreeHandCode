@@ -18,17 +18,17 @@ function quotaChange(before, after) {
   return change;
 }
 
-// https://opencode.ai/docs/console/go/ — allowance is in monthly plan dollars.
+// https://opencode.ai/docs/console/go/ — use each model’s monthly limit in the same units as list_cost.
 function planUsage(charges) {
   if (!charges.length) return null;
   let monthly = 0;
-  for (const {source, allowance} of charges) {
+  for (const {source, listCost, limit} of charges) {
     if (source === "free" || source === "balance") continue;
-    const limit = source === "go-plus" ? 40 : source === "go" ? 10 : 0;
-    if (!limit || !Number.isFinite(allowance) || allowance < 0) return null;
-    monthly += allowance * 100 / limit;
+    if (!Number.isFinite(limit) || limit <= 0) return null;
+    if (!Number.isFinite(listCost) || listCost < 0) return null;
+    monthly += listCost * 100 / limit;
   }
-  return { rolling: monthly * 5, weekly: monthly * 2, monthly, direct: true };
+  return { rolling: monthly * 5, weekly: monthly * 2, monthly, direct: true, basis: "model-limit" };
 }
 
 function quotaLabel(value, direct = false) {
@@ -43,6 +43,11 @@ function quotaLabel(value, direct = false) {
 
 function taskUsageNote(change) {
   const note = document.createElement("span");
+  if (change.direct && !change.basis) {
+    note.textContent = "·  Usage unavailable";
+    note.title = "Missing model limits for this older task";
+    return note;
+  }
   note.className = "task-usage";
   note.textContent = "·  5h usage " + quotaLabel(change.rolling, change.direct)
     + "  ·  Weekly " + quotaLabel(change.weekly, change.direct);

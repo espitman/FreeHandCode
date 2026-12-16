@@ -22,6 +22,7 @@ let chats = [],
   draggedQueueId = null,
   waitingExpanded = false,
   statusModel = "",
+  statusEffort = "",
   gitState = {
     repo: "",
     branch: "",
@@ -48,18 +49,8 @@ function renderEffort() {
   const levels=choices.find((m) => m.id === id)?.efforts || [];
   const options=id==="auto"||levels.length>1?["auto",...levels]:levels;
   const saved = current?.efforts?.[id] || localStorage.getItem("effort:" + id);
-  const labels = {
-    auto:"Auto",none: "Off",
-    low: "Low",
-    medium: "Medium",
-    high: "High",
-    xhigh: "XHigh",
-    max: "Max",
-    on: "On",
-    off: "Off",
-  };
   effortPicker.replaceChildren(
-    ...options.map((value) => new Option(labels[value], value)),
+    ...options.map((value) => new Option(effortLabels[value], value)),
   );
   effortPicker.hidden = !options.length;
   effortPicker.disabled = options.length < 2;
@@ -152,13 +143,28 @@ const drafts = new Map(),
   historyStack = [],
   closed = new Set();
 let cursor = -1;
+const effortLabels = {
+  auto: "Auto",
+  none: "Off",
+  low: "Low",
+  medium: "Medium",
+  high: "High",
+  xhigh: "XHigh",
+  max: "Max",
+  on: "On",
+  off: "Off",
+};
 function status(text) {
   $("status").textContent = text;
 }
 function renderStatusModel() {
   const el = $("status-model");
-  const model = running === current ? statusModel : "";
-  el.textContent = model;
+  const active = running === current;
+  const model = active ? statusModel : "";
+  const effort = active ? statusEffort : "";
+  el.textContent = [model, effort && effortLabels[effort] || effort]
+    .filter(Boolean)
+    .join(" · ");
   el.hidden = !model;
 }
 let saveTimer = null;
@@ -1023,7 +1029,7 @@ function draw() {
   $("welcome").hidden = !!current?.messages.length;
   $("send").replaceChildren(icon(running ? "square" : "arrow-up"));
   $("send").title = running ? "Stop" : "Send";
-  status(running ? "Working…" : "");
+  status("");
   renderStatusModel();
   renderSources();
   renderChanges();
@@ -2062,6 +2068,14 @@ function messages(force) {
           meta.append(time);
           if (m.taskUsage) meta.append(taskUsageNote(m.taskUsage));
         }
+        if (m.model) {
+          const model = document.createElement("span");
+          model.className = "task-model";
+          model.dir = "ltr";
+          model.textContent = m.model;
+          model.title = "Model: " + m.model;
+          meta.append(model);
+        }
         el.append(meta);
       }
     }
@@ -2153,6 +2167,7 @@ async function send(mode) {
   addAttachmentSources(c, outgoing);
   c.model = picker.value;
   statusModel = c.model === "auto" ? "" : c.model;
+  statusEffort = c.model === "auto" ? "" : effortPicker.value;
   rememberEffort(c);
   box.value = "";
   attachments = [];
@@ -2162,7 +2177,11 @@ async function send(mode) {
     c.title = (prompt || "Image").slice(0, 55);
   const userMessage = { role: "user", text: prompt, at: Date.now() };
   if (outgoing.length) userMessage.images = outgoing;
-  c.messages.push(userMessage, { role: "assistant", text: "" });
+  c.messages.push(userMessage, {
+    role: "assistant",
+    text: "",
+    ...(c.model !== "auto" ? { model: c.model } : {}),
+  });
   startTaskUsage(c);
   phase(activeReply(c), "waiting", "Waiting");
   waiting.set(c, []);
@@ -2205,11 +2224,16 @@ async function resumeChatQueue(chat, items) {
   const before = chat.messages.length;
   running = chat;
   statusModel = model === "auto" ? "" : model;
+  statusEffort = model === "auto" ? "" : effort;
   if (!chat.messages.length && chat.title === "New chat")
     chat.title = (first.text || "Image").slice(0, 55);
   const userMessage = { role: "user", text: first.text || "", at: Date.now() };
   if (outgoing.length) userMessage.images = outgoing;
-  chat.messages.push(userMessage, { role: "assistant", text: "" });
+  chat.messages.push(userMessage, {
+    role: "assistant",
+    text: "",
+    ...(model !== "auto" ? { model } : {}),
+  });
   startTaskUsage(chat);
   phase(activeReply(chat), "waiting", "Waiting");
   waiting.set(chat, rest);
@@ -2233,6 +2257,7 @@ async function resumeChatQueue(chat, items) {
     chat.messages.length = before;
     running = null;
     statusModel = "";
+    statusEffort = "";
     waiting.set(chat, items);
     persistQueue(chat);
     draw();
@@ -2301,7 +2326,9 @@ async function finishTaskUsage(chat, reply) {
 function activeReply(chat) {
   let reply = chat.messages.at(-1);
   if (!reply || reply.role !== "assistant") {
-    reply = { role: "assistant", text: "" };
+    const user = [...chat.messages].reverse().find((m) => m.role === "user");
+    const model = user?.model || (chat.model && chat.model !== "auto" ? chat.model : "");
+    reply = { role: "assistant", text: "", ...(model ? { model } : {}) };
     chat.messages.push(reply);
   }
   return reply;
@@ -2326,6 +2353,7 @@ function eventReceived(e) {
       if (current !== running) markUnread(running);
       running = null;
       statusModel = "";
+    statusEffort = "";
       save();
       draw();
       refreshChanges();
@@ -2336,13 +2364,17 @@ function eventReceived(e) {
   const c = findChat(e.session);
   if (!c) return;
   if (e.type === "go_charge") {
-    usageStarts.get(c)?.charges.push({ source: e.source, allowance: e.allowance });
+    usageStarts.get(c)?.charges.push({ source: e.source, listCost: e.listCost, limit: e.limit });
     return;
   }
   if(e.type==="routed"){
-    if (c === running) statusModel = e.model || "";
+    if (c === running) {
+      statusModel = e.model || "";
+      statusEffort = e.effort || "";
+    }
     if (current === c) renderStatusModel();
     const reply=activeReply(c)
+    if (e.model) reply.model = e.model;
     const label=[e.fallback?"Auto (fallback)":"Auto · Jev", e.model,e.effort].filter(Boolean).join(" · ")
     closeSteps(reply,["waiting"])
     addStep(reply,{kind:"route",label,status:"done",endedAt:Date.now()})
@@ -2405,7 +2437,6 @@ function eventReceived(e) {
       });
       const source = sourceFromToolEvent(e);
       if (source) addSource(c, source);
-      status("›  " + e.name);
       break;
     }
     case "tool_output": {
@@ -2477,6 +2508,7 @@ function eventReceived(e) {
       if (last && last.role === "assistant" && !last.text) c.messages.pop();
       const removed = dropWaiting(c, e);
       const userMessage = { role: "user", text: e.text, queued: !!e.queued, at: Date.now() };
+      if (e.model) userMessage.model = e.model;
       if (removed?.images?.length) userMessage.images = removed.images;
       c.messages.push(userMessage);
       if (current === c) {
@@ -2547,6 +2579,7 @@ function eventReceived(e) {
       if (running === c) {
         running = null;
         statusModel = "";
+    statusEffort = "";
         persistQueue(c);
         draw();
         refreshChanges(c);
@@ -2698,7 +2731,6 @@ function closeSettings() {
 function setSendMode(inverted) {
   localStorage.setItem("swapSendKeys", inverted ? "1" : "0");
   syncSettings();
-  if (running) status("Working…");
   box.focus();
 }
 $("settings").onclick = () => {

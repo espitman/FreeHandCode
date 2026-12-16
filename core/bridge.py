@@ -101,7 +101,7 @@ def go_post(agent, url, headers, body, read_stream):
         if not isinstance(charge, dict):
             charge = {}
         event(ctl.dir.name, {"type": "go_charge", "source": charge.get("billing_source"),
-                             "allowance": charge.get("allowance")})
+                             "model": body.get("model"), "listCost": charge.get("list_cost")})
     return result
 
 
@@ -204,6 +204,9 @@ def make_controller(d, cwd):
         if ev.get("type") == "user" and not ev.get("queued") and getattr(ctl, "_suppress_user", False):
             ctl._suppress_user = False
             return
+        if ev.get("type") == "user":
+            model = ctl.pending.get("model") or ctl.agent.cfg.get("model") or ""
+            ev = {**ev, "model": model}
         event(ctl.dir.name, ev)
 
     ctl.listeners.append(listener)

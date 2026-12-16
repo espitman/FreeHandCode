@@ -96,6 +96,8 @@ app.once("browser-window-created", (_, win) => {
         console.log(meter);
         assert.match(meter, /Weekly (?:0%|[≈<][0-9.]+%|—)/);
         assert.match(meter, /5h usage (?:0%|[≈<][0-9.]+%|—)/);
+        const shownModel = await run("document.querySelector('.assistant:last-child .meta .task-model')?.textContent");
+        assert.ok(shownModel, "assistant model badge is shown");
         assert.deepEqual(
           await run(`(() => {
             const meta = document.querySelector(".assistant:last-child .meta");
@@ -345,16 +347,15 @@ app.once("browser-window-created", (_, win) => {
           w.querySelector('.waiting-text').textContent==='three'];
       })()`),[true,true,true,true,true,'one edited','one edited','one edited','c,a,b','c,a,b',true])
       assert.deepEqual(await run(`(() => {
-        const prevCurrent=current, prevRunning=running, prevModel=statusModel;
+        const prevCurrent=current, prevRunning=running, prevModel=statusModel, prevEffort=statusEffort;
         const c={cwd:current.cwd,model:current.model,title:'Model badge',messages:[]};
         chats.push(c); current=c; running=c;
         const el=document.getElementById('status-model');
-        statusModel=''; draw();
+        statusModel=''; statusEffort=''; draw();
         const empty=el.hidden && el.textContent==='';
-        statusModel='deepseek-v4.1-flash'; document.getElementById('status').textContent='›  bash'; renderStatusModel();
-        const shown=!el.hidden && el.textContent==='deepseek-v4.1-flash' &&
-          document.getElementById('status').textContent==='›  bash';
-        current=prevCurrent; running=prevRunning; statusModel=prevModel; draw();
+        statusModel='deepseek-v4.1-flash'; statusEffort='high'; renderStatusModel();
+        const shown=!el.hidden && el.textContent==='deepseek-v4.1-flash · High';
+        current=prevCurrent; running=prevRunning; statusModel=prevModel; statusEffort=prevEffort; draw();
         return [empty,shown];
       })()`),[true,true])
       assert.deepEqual(await run(`(() => {

@@ -70,6 +70,10 @@ function createWindow() {
 }
 
 function emit(e) {
+  if (e?.type === "go_charge") {
+    const model = catalog.available().find(m => m.id === e.model);
+    e.limit = model?.monthlyUsage?.[e.source];
+  }
   if (quitting) return;
   if (e && e.type === "session" && e.id && busy) {
     activeSession = e.id;
@@ -122,7 +126,19 @@ ipcMain.handle("take-link", () => {
   pendingLink = null;
   return id;
 });
-ipcMain.handle("load", () => read("chats", []));
+ipcMain.handle("load", () => {
+  const chats = read("chats", []);
+  const corrections = read("usage-repairs", {});
+  for (const chat of chats) for (const message of chat.messages || []) {
+    const old = message.taskUsage;
+    if (!old?.direct || old.basis) continue;
+    const repair = corrections[message.at];
+    if (repair && repair.original === old.rolling && repair.session === chat.session) {
+      message.taskUsage = repair.corrected;
+    }
+  }
+  return chats;
+});
 
 ipcMain.handle("save", (_ev, chats) => {
   write("chats", Array.isArray(chats) ? chats : []);

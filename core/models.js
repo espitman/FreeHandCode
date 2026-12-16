@@ -29,6 +29,7 @@ async function list(read, write) {
       .map((m) => ({
         id: m.id,
         name: m.name || m.id,
+        monthlyUsage: m.go.monthly_usage,
         training: !!m.go.training,
         vision:
           m.modalities?.input?.some((x) => x.startsWith("image/")) || false,
