@@ -2072,8 +2072,9 @@ function messages(force) {
           const model = document.createElement("span");
           model.className = "task-model";
           model.dir = "ltr";
-          model.textContent = m.model;
-          model.title = "Model: " + m.model;
+          const effort = m.effort ? effortLabels[m.effort] || m.effort : "";
+          model.textContent = [m.model, effort].filter(Boolean).join(" · ");
+          model.title = "Model: " + m.model + (effort ? " · Effort: " + effort : "");
           meta.append(model);
         }
         el.append(meta);
@@ -2180,7 +2181,7 @@ async function send(mode) {
   c.messages.push(userMessage, {
     role: "assistant",
     text: "",
-    ...(c.model !== "auto" ? { model: c.model } : {}),
+    ...(c.model !== "auto" ? { model: c.model, effort: statusEffort } : {}),
   });
   startTaskUsage(c);
   phase(activeReply(c), "waiting", "Waiting");
@@ -2232,7 +2233,7 @@ async function resumeChatQueue(chat, items) {
   chat.messages.push(userMessage, {
     role: "assistant",
     text: "",
-    ...(model !== "auto" ? { model } : {}),
+    ...(model !== "auto" ? { model, effort } : {}),
   });
   startTaskUsage(chat);
   phase(activeReply(chat), "waiting", "Waiting");
@@ -2328,7 +2329,8 @@ function activeReply(chat) {
   if (!reply || reply.role !== "assistant") {
     const user = [...chat.messages].reverse().find((m) => m.role === "user");
     const model = user?.model || (chat.model && chat.model !== "auto" ? chat.model : "");
-    reply = { role: "assistant", text: "", ...(model ? { model } : {}) };
+    const effort = user?.effort || (model ? chat.efforts?.[model] || "" : "");
+    reply = { role: "assistant", text: "", ...(model ? { model, ...(effort ? { effort } : {}) } : {}) };
     chat.messages.push(reply);
   }
   return reply;
@@ -2375,6 +2377,7 @@ function eventReceived(e) {
     if (current === c) renderStatusModel();
     const reply=activeReply(c)
     if (e.model) reply.model = e.model;
+    if (e.effort) reply.effort = e.effort;
     const label=[e.fallback?"Auto (fallback)":"Auto · Jev", e.model,e.effort].filter(Boolean).join(" · ")
     closeSteps(reply,["waiting"])
     addStep(reply,{kind:"route",label,status:"done",endedAt:Date.now()})
@@ -2509,6 +2512,7 @@ function eventReceived(e) {
       const removed = dropWaiting(c, e);
       const userMessage = { role: "user", text: e.text, queued: !!e.queued, at: Date.now() };
       if (e.model) userMessage.model = e.model;
+      if (e.effort) userMessage.effort = e.effort;
       if (removed?.images?.length) userMessage.images = removed.images;
       c.messages.push(userMessage);
       if (current === c) {

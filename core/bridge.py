@@ -206,7 +206,8 @@ def make_controller(d, cwd):
             return
         if ev.get("type") == "user":
             model = ctl.pending.get("model") or ctl.agent.cfg.get("model") or ""
-            ev = {**ev, "model": model}
+            effort = ctl.pending.get("reasoning_effort") or ctl.agent.cfg.get("reasoning_effort") or ""
+            ev = {**ev, "model": model, "effort": effort}
         event(ctl.dir.name, ev)
 
     ctl.listeners.append(listener)

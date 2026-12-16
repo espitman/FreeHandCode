@@ -98,6 +98,15 @@ app.once("browser-window-created", (_, win) => {
         assert.match(meter, /5h usage (?:0%|[≈<][0-9.]+%|—)/);
         const shownModel = await run("document.querySelector('.assistant:last-child .meta .task-model')?.textContent");
         assert.ok(shownModel, "assistant model badge is shown");
+        const badgeInfo = await run(`(() => {
+          const badge = document.querySelector('.assistant:last-child .meta .task-model');
+          const reply = current.messages.at(-1);
+          return { text: badge?.textContent || "", model: reply.model || "", effort: reply.effort || "" };
+        })()`);
+        if (badgeInfo.model) {
+          const label = { auto: "Auto", none: "Off", low: "Low", medium: "Medium", high: "High", xhigh: "XHigh", max: "Max", on: "On", off: "Off" }[badgeInfo.effort] || badgeInfo.effort;
+          assert.equal(badgeInfo.text, [badgeInfo.model, label].filter(Boolean).join(" · "));
+        }
         assert.deepEqual(
           await run(`(() => {
             const meta = document.querySelector(".assistant:last-child .meta");
