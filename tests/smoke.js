@@ -94,6 +94,7 @@ app.once("browser-window-created", (_, win) => {
         await until(() => run("!!document.querySelector('.assistant:last-child .meta .task-usage')"));
         const meter = await run("document.querySelector('.assistant:last-child .task-usage').textContent");
         console.log(meter);
+        assert.match(meter, /Weekly (?:0%|[≈<][0-9.]+%|—)/);
         assert.match(meter, /5h usage (?:0%|[≈<][0-9.]+%|—)/);
         assert.deepEqual(
           await run(`(() => {

@@ -44,7 +44,8 @@ function quotaLabel(value, direct = false) {
 function taskUsageNote(change) {
   const note = document.createElement("span");
   note.className = "task-usage";
-  note.textContent = "·  5h usage " + quotaLabel(change.rolling, change.direct);
+  note.textContent = "·  5h usage " + quotaLabel(change.rolling, change.direct)
+    + "  ·  Weekly " + quotaLabel(change.weekly, change.direct);
   note.title = [
     change.direct ? "Task usage · main agent requests" : "Estimated account usage during this task",
     "5-hour: " + quotaLabel(change.rolling, change.direct),

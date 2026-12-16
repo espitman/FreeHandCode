@@ -19,3 +19,4 @@ assert.equal(quotaLabel(total.rolling,true), "≈0.23%");
 assert.equal(quotaLabel(planUsage([{source:"free"}]).rolling,true),"0%");
 assert.equal(planUsage([{source:"go"}]),null);
 assert.equal(planUsage([]),null);
+assert.equal(quotaLabel(total.weekly, true), "≈0.092%");
