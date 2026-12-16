@@ -1,0 +1,227 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'self'; img-src 'self' data: blob:; object-src 'none'; base-uri 'none'; form-action 'none'"
+    />
+    <title>FreeHand Code</title>
+    <link rel="stylesheet" href="layout.css" />
+    <script defer src="shell.js"></script>
+  </head>
+  <body>
+    <aside>
+      <header>
+        <button
+          id="collapse"
+          title="Toggle sidebar"
+          data-icon="panel-left"
+        ></button>
+        <div class="fill"></div>
+        <button id="back" title="Back" data-icon="chevron-left"></button
+        ><button
+          id="forward"
+          title="Forward"
+          data-icon="chevron-right"
+        ></button>
+      </header>
+      <div class="brand">
+        <span class="brand-name">FreeHand Code</span>
+        <small id="app-version"></small>
+        <div class="fill"></div>
+        <button
+          id="filter"
+          title="Show current project only"
+          data-icon="list-filter"
+        ></button
+        ><button id="search" title="Search chats" data-icon="search"></button>
+      </div>
+      <input id="query" hidden placeholder="Search chats…" />
+      <nav>
+        <button class="row" id="new" data-icon="square-pen">New chat</button
+        ><button class="row" id="open" data-icon="folder-plus">
+          Open project
+        </button>
+      </nav>
+      <div id="projects"></div>
+      <button class="row" id="recent" data-icon="chevron-right">Recents</button
+      ><button class="row" id="archived" data-icon="archive">Archived</button>
+      <footer>
+        <span class="account-avatar" id="account-avatar">FH</span
+        ><span class="account-name" id="account-name">FreeHand Code</span>
+        <div class="fill"></div>
+        <div class="settings-wrap">
+          <button
+            id="settings"
+            title="Settings"
+            aria-label="Settings"
+            aria-haspopup="dialog"
+            aria-expanded="false"
+            aria-controls="settings-pop"
+            data-icon="settings"
+          ></button>
+          <div id="settings-pop" class="settings-pop" role="dialog" aria-label="Settings">
+            <div class="settings-title">
+              <span>Settings</span>
+              <small>Keyboard</small>
+            </div>
+            <div class="setting">
+              <div class="setting-head">
+                <span>Enter sends</span>
+                <div class="segmented" role="group" aria-label="Enter sends">
+                  <button type="button" id="send-queue">Queue</button>
+                  <button type="button" id="send-steer">Steer</button>
+                </div>
+              </div>
+              <small>⌘Enter does the other action.</small>
+            </div>
+          </div>
+        </div>
+        <div class="usage-wrap">
+          <button id="usage" aria-label="Usage limits" aria-describedby="usage-pop">
+            <svg viewBox="0 0 20 20" aria-hidden="true">
+              <circle class="usage-track" cx="10" cy="10" r="7.5" />
+              <circle id="usage-ring" class="usage-ring" cx="10" cy="10" r="7.5" />
+            </svg>
+          </button>
+          <div id="usage-pop" class="usage-pop" role="tooltip">
+            <div class="usage-title">
+              <span>Usage limits</span>
+              <small id="usage-updated"></small>
+            </div>
+            <div class="usage-row" data-meter="rolling">
+              <div class="usage-head"><span>5-hour</span><strong id="usage-rolling-pct">–</strong></div>
+              <div class="usage-bar"><i id="usage-rolling-bar"></i></div>
+              <small id="usage-rolling-reset"></small>
+            </div>
+            <div class="usage-row" data-meter="weekly">
+              <div class="usage-head"><span>Weekly</span><strong id="usage-weekly-pct">–</strong></div>
+              <div class="usage-bar"><i id="usage-weekly-bar"></i></div>
+              <small id="usage-weekly-reset"></small>
+            </div>
+            <div class="usage-row" data-meter="monthly">
+              <div class="usage-head"><span>Monthly</span><strong id="usage-monthly-pct">–</strong></div>
+              <div class="usage-bar"><i id="usage-monthly-bar"></i></div>
+              <small id="usage-monthly-reset"></small>
+            </div>
+            <small id="usage-error" hidden></small>
+          </div>
+        </div>
+      </footer>
+    </aside>
+    <main>
+      <header>
+        <button
+          id="expand"
+          hidden
+          title="Show sidebar"
+          data-icon="panel-left"
+        ></button
+        ><strong id="title">New chat</strong
+        ><button
+          id="rename"
+          title="Rename chat"
+          data-icon="chevron-down"
+        ></button>
+        <div class="fill"></div>
+        <button
+          id="export"
+          title="Copy conversation"
+          data-icon="upload"
+        ></button
+        ><button
+          id="toggle"
+          title="Outputs and sources"
+          data-icon="list-tree"
+        ></button
+        ><button
+          id="right"
+          title="Toggle panel"
+          data-icon="panel-right"
+        ></button>
+      </header>
+      <section id="workspace">
+        <div id="timeline" role="navigation" aria-label="Conversation timeline"></div>
+        <div id="turn-preview" hidden></div>
+        <div id="messages"></div>
+        <div id="welcome">
+          What will you build?<button id="choose" data-icon="folder">
+            Open project
+          </button>
+        </div>
+        <div id="waiting" hidden></div>
+        <div id="status-row">
+          <div id="status"></div>
+          <span id="status-model" hidden></span>
+        </div>
+        <div id="composer">
+          <div id="attachments" hidden></div>
+          <textarea
+            rows="2"
+            dir="auto"
+            placeholder="Work with FreeHand"
+            aria-label="Message"
+          ></textarea>
+          <div class="toolbar">
+            <button id="plus" data-icon="plus" title="Open project"></button
+            ><button
+              id="attach"
+              data-icon="image-plus"
+              title="Add images"
+              aria-label="Add images"
+            ></button
+            ><span
+              class="access"
+              title="Commands can access files outside the selected folder. Use trusted projects only."
+              >Full access</span
+            >
+            <div class="fill"></div>
+            <select id="model" aria-label="OpenCode Go model" disabled>
+              <option>Loading models…</option></select
+            ><select
+              id="effort"
+              title="Reasoning effort"
+              aria-label="Reasoning effort"
+              hidden
+            ></select
+            ><button id="send" title="Send" data-icon="arrow-up"></button>
+          </div>
+        </div>
+        <input
+          id="image-input"
+          type="file"
+          accept="image/png,image/jpeg,image/gif,image/webp"
+          multiple
+          hidden
+        />
+      </section>
+      <section id="details">
+        <button id="create" class="row">
+          Outputs
+          <div class="fill"></div>
+          ＋</button
+        ><button class="row muted" id="output">Create an output</button>
+        <hr />
+        <button class="row" id="source">
+          Sources
+          <div class="fill"></div>
+          ＋</button
+        ><button class="row" id="folder" data-icon="folder">Open project</button
+        ><button class="row muted" id="all" data-icon="link">View all</button>
+      </section>
+    </main>
+    <div id="chat-menu" role="menu" hidden></div>
+    <dialog id="delete-dialog">
+      <form method="dialog" id="delete-form">
+        <p>
+          Delete “<span id="delete-name"></span>”? This cannot be undone.
+        </p>
+        <div class="dialog-actions">
+          <button type="button" id="delete-cancel">Cancel</button>
+          <button type="submit" id="delete-confirm" class="danger">Delete</button>
+        </div>
+      </form>
+    </dialog>
+  </body>
+</html>

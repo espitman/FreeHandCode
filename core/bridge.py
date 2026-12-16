@@ -1,0 +1,435 @@
+"""Persistent Freehand controller bridge for FreeHand Code.
+
+Speaks newline-delimited JSON on stdin/stdout so the Electron app can own long-lived
+sessions: steer a running turn, queue a follow-up turn, stop, and unqueue.
+"""
+import base64
+import binascii
+import json
+import os
+import re
+import stat
+import subprocess
+import sys
+import threading
+import traceback
+from pathlib import Path
+
+from freehand.runtime import providers
+from freehand import control, session
+
+BASE = "https://opencode.ai/inference/go/openai/v1"
+NATIVE_EFFORT = re.compile(r"^(deepseek-v4|glm-5|kimi-k3)")
+
+# OpenCode Go credentials and endpoint, matching the freehand-go wrapper.
+_post = providers._post
+
+
+def read_project_rules(cwd):
+    path = Path(cwd) / "AGENTS.md"
+    try:
+        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    except FileNotFoundError:
+        return ""
+    except OSError as exc:
+        raise RuntimeError(f"Cannot open project rules: {path} ({exc.strerror})") from exc
+    with os.fdopen(fd, encoding="utf-8-sig") as file:
+        if not stat.S_ISREG(os.fstat(fd).st_mode):
+            raise ValueError("AGENTS.md must be a regular file")
+        rules = file.read(40001)
+    if len(rules) > 40000:
+        raise ValueError("AGENTS.md exceeds 40,000 characters")
+    return rules.strip()
+
+
+def with_rules(body, rules):
+    # Only alter the outbound copy. History, rewinds and summaries stay clean.
+    if not rules:
+        return body
+    messages = list(body["messages"])
+    index = next((i for i in reversed(range(len(messages))) if messages[i]["role"] == "user"), None)
+    if index is None:
+        return body
+    prefix = ("Current project instructions from AGENTS.md. Apply them to this project "
+              "unless superseded by the user's explicit request.\n<project_instructions>\n"
+              + rules + "\n</project_instructions>\n\n")
+    content = messages[index]["content"]
+    updated = prefix + content if isinstance(content, str) else [{"type": "text", "text": prefix}, *content]
+    messages[index] = {**messages[index], "content": updated}
+    return {**body, "messages": messages}
+
+
+def go_post(agent, url, headers, body, read_stream):
+    if url != BASE + "/chat/completions":
+        raise RuntimeError("FreeHand Code requires the OpenCode Go endpoint")
+    ctl = controls.get(agent.h.name) if hasattr(agent, "h") else None
+    if ctl and not getattr(ctl.agent, "_compacting", False):
+        body = with_rules(body, ctl.project_rules)
+    accounts = json.loads(subprocess.check_output(
+        [str(Path.home() / ".opencode/bin/opencode"), "auth", "export", "opencode"]
+    ))
+    value = next(
+        (x["value"] for x in accounts if x.get("active") and x.get("integrationID") == "opencode"),
+        {},
+    )
+    token = value.get("access") or value.get("key")
+    if not token:
+        raise SystemExit("Sign in with opencode auth login first.")
+    headers = {
+        **headers,
+        "User-Agent": "FreeHand/0.1.5",
+        "x-opencode-session": str(agent.meta["session_id"]),
+        "Authorization": "Bearer " + token,
+    }
+    return _post(agent, url, headers, body, read_stream)
+
+
+providers._post = go_post
+os.environ["FREEHAND_GO_AUTH"] = "dynamic"
+
+_chat_effort = providers._chat_effort
+
+
+def go_effort(level, host, slug):
+    if host != "opencode.ai" or not level:
+        return _chat_effort(level, host, slug)
+    if level in ("on", "off"):
+        return {"enable_thinking": level == "on"}
+    if not NATIVE_EFFORT.match(slug):
+        return {"reasoning_effort": level}
+    return _chat_effort(level, host, slug)
+
+
+providers._chat_effort = go_effort
+
+out_lock = threading.Lock()
+
+
+def send(obj):
+    line = json.dumps(obj, ensure_ascii=False) + "\n"
+    with out_lock:
+        try:
+            sys.stdout.write(line)
+            sys.stdout.flush()
+        except (BrokenPipeError, OSError):
+            pass
+
+
+def event(sid, ev):
+    send({"type": "event", "session": sid, "event": ev})
+
+
+controls = {}
+COMPACTION = {"enabled": True, "threshold_tokens": 64000, "keep_recent_tokens": 20000}
+
+
+class AppController(control.Controller):
+    project_rules = ""
+
+    def observe(self, kind, data):
+        # The stock controller otherwise flattens failures into success events.
+        if kind == "compaction_failed":
+            self.emit({"type": kind, "note": "Compaction failed; keeping original context",
+                       "error": str(data.get("error", ""))[:300]})
+            return
+        super().observe(kind, data)
+
+    def turn(self, text, images):
+        # A model/effort chosen mid-turn applies to the next queued question,
+        # before that question starts -- not only after the whole queue drains.
+        if self.pending:
+            with self.lock:
+                self.busy = False
+                try:
+                    self.apply_pending()
+                finally:
+                    self.busy = True
+        return super().turn(text, images)
+
+
+
+def write_config(ctl, model, effort):
+    cfg = ctl.agent.cfg
+    cfg["compaction"] = dict(COMPACTION)
+    if model:
+        cfg["model"] = model
+    if effort:
+        cfg["reasoning_effort"] = effort
+    path = ctl.dir / "config.json"
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        data = {}
+    data["compaction"] = dict(COMPACTION)
+    if model:
+        data["model"] = model
+    if effort:
+        data["reasoning_effort"] = effort
+    tmp = path.with_name(".%s.%s.tmp" % (path.name, os.getpid()))
+    try:
+        tmp.write_text(json.dumps(data, indent=1) + "\n", encoding="utf-8")
+        os.replace(tmp, path)
+    except OSError:
+        pass
+
+
+def make_controller(d, cwd):
+    ctl = AppController(d, Path(cwd))
+    ctl._suppress_user = False
+    # Only the selected root is used. Do not duplicate its rules in the transcript.
+    ctl.agent.cfg["project_instructions"] = False
+
+    def listener(ev):
+        if ev.get("type") == "user" and not ev.get("queued") and getattr(ctl, "_suppress_user", False):
+            ctl._suppress_user = False
+            return
+        event(ctl.dir.name, ev)
+
+    ctl.listeners.append(listener)
+    controls[ctl.dir.name] = ctl
+    return ctl
+
+
+def new_session(cwd, model, effort):
+    overrides = {
+        "provider": "openai-chat",
+        "api_base": BASE,
+        "api_key_env": "FREEHAND_GO_AUTH",
+    }
+    if model:
+        overrides["model"] = model
+    if effort:
+        overrides["reasoning_effort"] = effort
+    d = session.create(Path(cwd), interactive=True, web=True, overrides=overrides)
+    ctl = make_controller(d, cwd)
+    write_config(ctl, model, effort)
+    return ctl
+
+
+def get_session(sid, cwd):
+    ctl = controls.get(sid)
+    if ctl is not None:
+        return ctl
+    d = session.sessions_dir() / sid
+    if not (d / "session.json").is_file():
+        found = session.find(sid)
+        if not found:
+            raise RuntimeError("No such session: " + str(sid))
+        d = found
+    if not cwd:
+        cwd = session.info(d).get("cwd") or str(Path.cwd())
+    ctl = make_controller(d, cwd)
+    return ctl
+
+
+def _queue_mode(entry):
+    return entry.get("mode") or "steer"
+
+
+def edit_queue(ctl, queue_id, text):
+    text = str(text or "").strip()
+    if not text:
+        raise RuntimeError("The message is empty.")
+    with ctl.lock:
+        entry = next((e for e in ctl.waiting if e.get("id") == queue_id), None)
+        if entry is None:
+            raise RuntimeError("The model has read this message already.")
+        if _queue_mode(entry) == "queue":
+            queued = [e for e in ctl.waiting if _queue_mode(e) == "queue"]
+            index = next(i for i, e in enumerate(queued) if e is entry)
+            if index >= len(ctl.deferred):
+                raise RuntimeError("The queue changed; try again.")
+            _, images = ctl.deferred[index]
+            ctl.deferred[index] = (text, images)
+        else:
+            agent = ctl.agent
+            with agent._inbox_lock:
+                match = next(((i, item) for i, item in reversed(list(enumerate(agent._inbox)))
+                              if item[0] == entry["text"]), None)
+                if match is None or (agent._steer is not None and not match[1][1]):
+                    raise RuntimeError("The model has read this message already.")
+                index, (_, images) = match
+                agent._inbox[index] = (text, images)
+        entry["text"] = text
+        ctl.queued = [e["text"] for e in ctl.waiting]
+    ctl.emit({"type": "queue_changed", "state": ctl.state()})
+
+
+def reorder_queue(ctl, order):
+    order = [str(x) for x in (order or [])]
+    with ctl.lock:
+        current = list(ctl.waiting)
+        by_id = {e.get("id"): e for e in current}
+        if len(order) != len(current) or len(set(order)) != len(order) or any(i not in by_id for i in order):
+            raise RuntimeError("The queue changed; try again.")
+        new = [by_id[i] for i in order]
+        old_queue = [e for e in current if _queue_mode(e) == "queue"]
+        new_queue = [e for e in new if _queue_mode(e) == "queue"]
+        if len(ctl.deferred) != len(old_queue):
+            raise RuntimeError("The queue changed; try again.")
+        deferred = {e["id"]: ctl.deferred[i] for i, e in enumerate(old_queue)}
+        new_deferred = [deferred[e["id"]] for e in new_queue]
+        old_steer = [e for e in current if _queue_mode(e) == "steer"]
+        new_steer = [e for e in new if _queue_mode(e) == "steer"]
+        agent = ctl.agent
+        with agent._inbox_lock:
+            inbox = list(agent._inbox)
+            if [e["text"] for e in old_steer] != [e["text"] for e in new_steer]:
+                if len(inbox) != len(old_steer) or [t for t, _ in inbox] != [e["text"] for e in old_steer]:
+                    raise RuntimeError("A steer message was already picked up; try again.")
+                if agent._steer is not None and any(not parts for _, parts in inbox):
+                    raise RuntimeError("Messages already sent to the model cannot be reordered.")
+                pool = {}
+                for item in inbox:
+                    pool.setdefault(item[0], []).append(item)
+                inbox = [pool[e["text"]].pop(0) for e in new_steer]
+            agent._inbox[:] = inbox
+        ctl.waiting[:] = new
+        ctl.deferred[:] = new_deferred
+        ctl.queued[:] = [e["text"] for e in new]
+    ctl.emit({"type": "queue_changed", "state": ctl.state()})
+
+
+def handle(msg):
+    cmd = msg.get("cmd")
+    rid = msg.get("id")
+    try:
+        if cmd == "send":
+            sid = msg.get("session")
+            cwd = msg.get("cwd")
+            model = msg.get("model")
+            effort = msg.get("effort")
+            text = msg.get("text")
+            if text is None:
+                text = msg.get("prompt")
+            mode = msg.get("mode") or "steer"
+            raw_images = msg.get("images") or []
+            if not isinstance(raw_images, list):
+                raise RuntimeError("images must be a list")
+            if len(raw_images) > control.IMAGES_MAX:
+                raise RuntimeError(f"At most {control.IMAGES_MAX} images per message.")
+            images = []
+            for item in raw_images:
+                if not isinstance(item, dict):
+                    continue
+                data = item.get("data")
+                if not isinstance(data, str) or not data:
+                    continue
+                if data.startswith("data:") and "," in data:
+                    data = data.split(",", 1)[1]
+                try:
+                    raw = base64.b64decode(data, validate=True)
+                except (ValueError, binascii.Error):
+                    raise RuntimeError("An image could not be read.")
+                if len(raw) > 4 * 1024 * 1024:
+                    raise RuntimeError("Each image must be under 4 MB.")
+                images.append((str(item.get("name") or "image"), raw))
+            if mode not in ("steer", "queue"):
+                raise RuntimeError("Unknown message mode: " + str(mode))
+            rules = read_project_rules(cwd)
+            new = False
+            if sid:
+                ctl = get_session(sid, cwd)
+            else:
+                ctl = new_session(cwd, model, effort)
+                sid = ctl.dir.name
+                new = True
+                send({"type": "event", "session": sid, "event": {"type": "session", "id": sid}})
+            if Path(cwd).resolve() != ctl.cwd.resolve():
+                raise ValueError("Session belongs to a different project")
+            ctl.project_rules = rules
+            if not ctl.busy:
+                write_config(ctl, model, effort)
+                ctl._suppress_user = True
+            else:
+                # While a turn is running, store the chosen model/effort as pending;
+                # the controller applies it before the next question, never mid-turn.
+                effective_model = ctl.pending.get("model") or ctl.agent.cfg.get("model")
+                if model and model != effective_model:
+                    ctl.configure("model", model)
+                if effort:
+                    ctl.configure("reasoning_effort", effort)
+            try:
+                result = ctl.send(text or "", images or None, mode=mode)
+            except Exception:
+                if not ctl.busy:
+                    ctl._suppress_user = False
+                raise
+            send({"type": "reply", "id": rid, "ok": True, "session": sid, "result": result, "new": new})
+        elif cmd == "rewind":
+            sid = msg.get("session")
+            cwd = msg.get("cwd")
+            ctl = get_session(sid, cwd) if sid else None
+            if ctl is None:
+                raise RuntimeError("No session to rewind")
+            result = ctl.rewind(int(msg.get("n")), msg.get("what") or "conversation")
+            send({"type": "reply", "id": rid, "ok": True, "result": result})
+        elif cmd == "stop":
+            sid = msg.get("session")
+            ctl = controls.get(sid) if sid else None
+            if ctl is not None:
+                ctl.interrupt()
+            send({"type": "reply", "id": rid, "ok": True})
+        elif cmd == "unqueue":
+            sid = msg.get("session")
+            ctl = controls.get(sid) if sid else None
+            if ctl is not None:
+                ctl.unqueue(str(msg.get("text") or ""), queue_id=str(msg.get("queue_id") or ""))
+            send({"type": "reply", "id": rid, "ok": True})
+        elif cmd == "edit_queue":
+            sid = msg.get("session")
+            ctl = get_session(sid, msg.get("cwd")) if sid else None
+            if ctl is None:
+                raise RuntimeError("No session to edit the queue")
+            edit_queue(ctl, str(msg.get("queue_id") or ""), msg.get("text"))
+            send({"type": "reply", "id": rid, "ok": True})
+        elif cmd == "reorder_queue":
+            sid = msg.get("session")
+            ctl = get_session(sid, msg.get("cwd")) if sid else None
+            if ctl is None:
+                raise RuntimeError("No session to reorder the queue")
+            reorder_queue(ctl, msg.get("order"))
+            send({"type": "reply", "id": rid, "ok": True})
+        elif cmd == "shutdown":
+            for ctl in list(controls.values()):
+                try:
+                    ctl.interrupt()
+                except Exception:
+                    pass
+            send({"type": "reply", "id": rid, "ok": True})
+            return False
+        elif cmd == "ping":
+            send({"type": "reply", "id": rid, "ok": True})
+        else:
+            raise RuntimeError("Unknown command: " + str(cmd))
+    except Exception as exc:
+        send({"type": "reply", "id": rid, "ok": False, "error": str(exc) or exc.__class__.__name__})
+    return True
+
+
+def main():
+    for raw in sys.stdin:
+        raw = raw.strip()
+        if not raw:
+            continue
+        try:
+            msg = json.loads(raw)
+        except ValueError:
+            continue
+        if not isinstance(msg, dict):
+            continue
+        if not handle(msg):
+            break
+    for ctl in list(controls.values()):
+        try:
+            ctl.closed = True
+            ctl.interrupt()
+        except Exception:
+            pass
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except Exception:
+        traceback.print_exc(file=sys.stderr)

@@ -1,0 +1,19 @@
+{
+  "name": "freehand-code",
+  "productName": "FreeHand Code",
+  "version": "0.1.13",
+  "private": true,
+  "main": "main.js",
+  "scripts": {
+    "start": "electron .",
+    "build": "electron-packager . 'FreeHand Code' --platform=darwin --arch=arm64 --out=dist --overwrite --app-bundle-id=local.freehandcode.desktop --protocol=freehand --protocol-name='FreeHand Chat' --ignore='^/(tests|dist|node_modules)($|/)' && codesign --force --deep --sign - 'dist/FreeHand Code-darwin-arm64/FreeHand Code.app'",
+    "test": "electron tests/smoke.js",
+    "restart:verified": "node scripts/restart.js",
+    "restart:after-reply": "node scripts/restart.js --after-reply"
+  },
+  "devDependencies": {
+    "@electron/packager": "18.3.6",
+    "electron": "45.6.1",
+    "lucide-static": "0.468.0"
+  }
+}

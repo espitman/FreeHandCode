@@ -1,0 +1,252 @@
+const { app, BrowserWindow, ipcMain, dialog } = require("electron");
+const fs = require("fs");
+const path = require("path");
+const bridge = require("./runner");
+const {ensureProjectRules} = require("./project-rules");
+const usage = require("./usage");
+
+const file = (n) => path.join(app.getPath("userData"), n + ".json");
+const read = (n, d) => {
+  try {
+    return JSON.parse(fs.readFileSync(file(n), "utf8"));
+  } catch {
+    return d;
+  }
+};
+const write = (n, v) => {
+  fs.writeFileSync(file(n) + ".tmp", JSON.stringify(v), { mode: 0o600 });
+  fs.renameSync(file(n) + ".tmp", file(n));
+};
+
+let win = null;
+let quitting = false;
+let pendingLink = null;
+// An explicit upgrade may overlap the old window only until it has closed.
+const previousPid = Number(process.env.FREEHAND_PREVIOUS_PID);
+delete process.env.FREEHAND_PREVIOUS_PID;
+function previousRunning() {
+  if (!Number.isSafeInteger(previousPid) || previousPid <= 1 || previousPid === process.pid) return false;
+  try { process.kill(previousPid, 0); return true; } catch { return false; }
+}
+const replacing = previousRunning();
+const primaryInstance = replacing || app.requestSingleInstanceLock();
+if (!primaryInstance) app.quit();
+if (replacing) {
+  const started = Date.now();
+  const acquire = setInterval(() => {
+    if (previousRunning()) {
+      if (Date.now() - started > 90000) app.quit();
+      return;
+    }
+    clearInterval(acquire);
+    if (!app.requestSingleInstanceLock()) app.quit();
+  }, 250);
+}
+let busy = false;
+let activeSession = null;
+const approved = new Set(read("approved", []));
+
+function createWindow() {
+  win = new BrowserWindow({
+    width: 1440,
+    height: 900,
+    minWidth: 800,
+    minHeight: 540,
+    backgroundColor: "#070b13",
+    titleBarStyle: "hidden",
+    trafficLightPosition: { x: 11, y: 15 },
+    webPreferences: {
+      sandbox: true,
+      contextIsolation: true,
+      nodeIntegration: false,
+      preload: path.join(__dirname, "preload.js"),
+    },
+  });
+  win.loadFile(path.join(__dirname, "../ui/shell.html"));
+  win.webContents.on("will-navigate", (e) => e.preventDefault());
+  win.webContents.on("will-redirect", (e) => e.preventDefault());
+  win.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
+}
+
+function emit(e) {
+  if (quitting) return;
+  if (e && e.type === "session" && e.id && busy) {
+    activeSession = e.id;
+  }
+  if (e && (e.type === "idle" || e.type === "end")) {
+    if (!e.session || e.session === activeSession || e.type === "end") {
+      busy = false;
+      activeSession = null;
+    }
+  }
+  if (win && !win.isDestroyed()) win.webContents.send("event", e);
+}
+bridge.onEvent(emit);
+
+function linkId(raw) {
+  const match = /^freehand:\/\/(?:chat\/)?([^/?#]+)/i.exec(String(raw || ""));
+  return match ? decodeURIComponent(match[1]) : null;
+}
+function handleLink(raw) {
+  const id = linkId(raw);
+  if (!id) return;
+  pendingLink = id;
+  if (win && !win.isDestroyed()) win.webContents.send("open-chat", id);
+}
+app.on("open-url", (event, url) => {
+  event.preventDefault();
+  handleLink(url);
+});
+app.on("second-instance", (_event, argv) => {
+  const link = (argv || []).find((arg) => /^freehand:/i.test(arg));
+  if (link) handleLink(link);
+  if (win && !win.isDestroyed()) {
+    if (win.isMinimized()) win.restore();
+    win.focus();
+  }
+});
+if (primaryInstance) {
+  if (process.defaultApp && process.argv.length >= 2)
+    app.setAsDefaultProtocolClient("freehand", process.execPath, [
+      path.resolve(process.argv[1]),
+    ]);
+  else app.setAsDefaultProtocolClient("freehand");
+}
+
+ipcMain.handle("take-link", () => {
+  if (replacing && win?.isVisible()) {
+    write("upgrade-ready", {pid: process.pid, version: app.getVersion(), previousPid});
+  }
+  const id = pendingLink;
+  pendingLink = null;
+  return id;
+});
+ipcMain.handle("load", () => read("chats", []));
+
+ipcMain.handle("save", (_ev, chats) => {
+  write("chats", Array.isArray(chats) ? chats : []);
+  return true;
+});
+
+ipcMain.handle("choose", async () => {
+  const r = await dialog.showOpenDialog(win, {
+    properties: ["openDirectory", "createDirectory"],
+  });
+  if (r.canceled || !r.filePaths[0]) return null;
+  const folder = r.filePaths[0];
+  ensureProjectRules(folder);
+  approved.add(folder);
+  write("approved", [...approved]);
+  return folder;
+});
+
+const catalog = require("./models");
+const { route } = require("./auto");
+const decisions = new Set();
+ipcMain.handle("models", () => catalog.list(read, write));
+ipcMain.handle("usage", () => usage.get());
+ipcMain.handle("version", () => require("../package.json").version);
+ipcMain.handle("edit-queue", async (_ev, { session, cwd, queue_id, text } = {}) => {
+  if (!session) throw Error("No session to edit the queue");
+  if (cwd && !approved.has(cwd)) throw Error("Please reopen the project");
+  return await bridge.editQueue({ session, cwd, queue_id, text });
+});
+ipcMain.handle("reorder-queue", async (_ev, { session, cwd, order } = {}) => {
+  if (!session) throw Error("No session to reorder the queue");
+  if (cwd && !approved.has(cwd)) throw Error("Please reopen the project");
+  return await bridge.reorderQueue({ session, cwd, order });
+});
+ipcMain.handle("rewind", async (_ev, { session, cwd, n, what } = {}) => {
+  if (!session) throw Error("No session to rewind");
+  if (cwd && !approved.has(cwd)) throw Error("Please reopen the project");
+  const r = await bridge.rewind({ session, cwd, n, what });
+  return r.result;
+});
+ipcMain.handle(
+  "send",
+  async (
+    _ev,
+    { cwd, prompt, session, model, effort, mode = "steer", images } = {},
+  ) => {
+    if (!approved.has(cwd)) throw Error("Please reopen the project");
+    ensureProjectRules(cwd);
+    const automatic = model === "auto" || effort === "auto";
+    if (
+      model !== "auto" &&
+      !catalog.valid(model, effort === "auto" ? "" : effort)
+    )
+      throw Error("Select an available OpenCode Go model");
+    if (busy && (!session || session !== activeSession))
+      throw Error("Agent is busy in another chat");
+    const wasBusy = busy;
+    if (!busy) {
+      busy = true;
+      activeSession = session || null;
+    }
+    try {
+      if (automatic) {
+        const decision = new AbortController();
+        decisions.add(decision);
+        try {
+          const resolved = await route(
+            catalog.available(),
+            { model, effort, prompt, images },
+            decision.signal,
+          );
+          model = resolved.model;
+          effort = resolved.effort;
+          if (!catalog.valid(model, effort)) throw Error("Model unavailable");
+          if (!wasBusy) emit({ type: "routed", session, ...resolved });
+        } finally {
+          decisions.delete(decision);
+        }
+      }
+      const r = await bridge.send({
+        cwd,
+        prompt,
+        session,
+        model,
+        effort,
+        mode,
+        images,
+      });
+      if (r.session) activeSession = r.session;
+      return { ok: true, session: r.session, result: r.result };
+    } catch (e) {
+      if (!wasBusy) {
+        busy = false;
+        activeSession = null;
+      }
+      throw e;
+    }
+  },
+);
+
+ipcMain.handle("stop", async () => {
+  for (const d of decisions) d.abort(Error("Stopped"));
+  if (activeSession) {
+    try {
+      await bridge.stop(activeSession);
+    } catch {}
+  }
+  return true;
+});
+
+ipcMain.handle("unqueue", async (_ev, { session, text, queue_id } = {}) => {
+  try {
+    await bridge.unqueue(session || activeSession, text, queue_id);
+  } catch {}
+  return true;
+});
+
+app.whenReady().then(() => {
+  if (primaryInstance) createWindow();
+});
+app.on("window-all-closed", () => {
+  app.quit();
+});
+
+app.on("before-quit", () => {
+  quitting = true;
+  bridge.shutdown();
+});
