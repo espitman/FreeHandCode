@@ -629,7 +629,7 @@ app.once("browser-window-created", (_, win) => {
         const hit=usageForecast('rolling',{percent:70,status:'ok',resetsAt:new Date(now+4*3600e3).toISOString()},now);
         const safe=usageForecast('weekly',{percent:40,status:'ok',resetsAt:new Date(now+6*24*3600e3).toISOString()},now);
         const monthly=usageForecast('monthly',{percent:60,status:'ok',resetsAt:new Date(now+20*24*3600e3).toISOString()},now);
-        return [hit.text==='Limit in 3h · 1h before reset'&&hit.rate==='15%/h'&&hit.hint==='15%/h · 16h working day',safe.text==='Safe · ≈2% left by reset'&&safe.rate==='0.6%/h',monthly.text==='Limit in 1d 16h · 18d 8h before reset'&&monthly.rate==='1.5%/h'&&monthly.hint==='1.5%/h · 16h working day',usageForecast('rolling',{percent:100,status:'rate-limited',resetsAt:null},now).text===''&&usageForecast('rolling',{percent:100,status:'rate-limited',resetsAt:null},now).rate===''];
+        return [hit.text==='Limit in 3h · 1h before reset'&&hit.rate==='10%/h'&&hit.hint==='10%/h of this limit',safe.text==='Safe · ≈2% left by reset'&&safe.rate==='0.4%/h',monthly.text==='Limit in 1d 16h · 18d 8h before reset'&&monthly.rate==='1%/h',usageForecast('rolling',{percent:100,status:'rate-limited',resetsAt:null},now).text===''&&usageForecast('rolling',{percent:100,status:'rate-limited',resetsAt:null},now).rate===''];
       })()`),[true,true,true,true]);
       app.exit(0);
     } catch (e) {
