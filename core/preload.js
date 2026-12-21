@@ -1,6 +1,7 @@
 const { contextBridge, ipcRenderer, webUtils } = require("electron");
 contextBridge.exposeInMainWorld("api", {
   summarizeProgress: data => ipcRenderer.invoke("task-progress", data),
+  computer: action => ipcRenderer.invoke("computer", action),
   models: () => ipcRenderer.invoke("models"),
   usage: () => ipcRenderer.invoke("usage"),
   version: () => ipcRenderer.invoke("version"),

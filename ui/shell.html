@@ -95,6 +95,22 @@
               </div>
               <small>After 2 minutes, then every 90 seconds. Updates may use extra requests.</small>
             </div>
+            <div class="setting" id="computer-settings">
+              <div class="setting-head">
+                <span>Computer Use</span>
+                <div class="segmented">
+                  <button type="button" id="computer-auto">Auto</button>
+                  <button type="button" id="computer-choose" title="Choose one app">Pick</button>
+                  <button type="button" id="computer-off">Off</button>
+                </div>
+              </div>
+              <small id="computer-info">Use Auto to control the app named in your request, or pick one app.</small>
+              <div id="computer-options" hidden>
+                <button id="computer-accessibility">Allow Accessibility ↗</button>
+                <label><input type="checkbox" id="computer-screen"> Share window images</label>
+                <button id="computer-recording">Screen Recording ↗</button>
+              </div>
+            </div>
           </div>
         </div>
         <div class="usage-wrap">

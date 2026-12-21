@@ -3168,7 +3168,30 @@ $("export").onclick = async () => {
   status("Copied conversation");
 };
 $("rename").onclick = () => askRename(current);
+async function computerSettings(action) {
+  try {
+    const state = await api.computer(action);
+    $("computer-info").textContent = state.auto
+      ? "All chats can control requested apps and share their UI text with the model."
+      : state.name
+      ? state.name + " · All chats can control this app and share its UI text with the model."
+      : "Use Auto to control the app named in your request, or pick one app.";
+    $("computer-options").hidden = !state.name && !state.auto;
+    $("computer-auto").classList.toggle("active", state.auto);
+    $("computer-off").classList.toggle("active", !state.name && !state.auto);
+    $("computer-choose").classList.toggle("active", !!state.name);
+    $("computer-accessibility").hidden = state.accessibility;
+    $("computer-recording").hidden = !state.screen || state.recording;
+    $("computer-screen").checked = state.screen;
+  } catch (error) {
+    $("computer-info").textContent = error.message;
+  }
+}
+for (const id of ["auto", "choose", "off", "accessibility", "screen", "recording"]) {
+  $("computer-"+id).onclick = () => computerSettings(id);
+}
 function syncSettings() {
+  computerSettings();
   const inverted = keysInverted();
   for (const [id, active] of [
     ["progress-on", progressEnabled],

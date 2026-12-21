@@ -20,6 +20,7 @@ function start() {
   child = spawn(python, ["-I", script], {
     env: {
       ...process.env,
+      FREEHAND_COMPUTER_SETTINGS: path.join(require("electron").app.getPath("userData"), "computer.json"),
       PATH: [
         path.join(os.homedir(), ".local/bin"),
         "/opt/homebrew/bin",

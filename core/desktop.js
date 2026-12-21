@@ -239,7 +239,12 @@ ipcMain.handle("read-image", (_ev, src, cwd) => {
 const catalog = require("./models");
 const { route } = require("./auto");
 const decisions = new Set();
-ipcMain.handle("models", () => catalog.list(read, write));
+const updateComputerModels = require("./computer")(read, write, catalog, () => win);
+ipcMain.handle("models", async () => {
+  const result = await catalog.list(read, write);
+  updateComputerModels();
+  return result;
+});
 const summarizeProgress = require("./progress");
 ipcMain.handle("task-progress", (_event, data) => {
   const session = activeSession;

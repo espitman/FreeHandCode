@@ -5,10 +5,7 @@ const { execFileSync, spawn } = require("node:child_process");
 const { setTimeout: delay } = require("node:timers/promises");
 
 const root = path.resolve(__dirname, "..");
-const bundle = path.join(
-  root,
-  "dist/FreeHand Code-darwin-arm64/FreeHand Code.app",
-);
+const bundle = "/Applications/FreeHand Code.app";
 const binary = path.join(bundle, "Contents/MacOS/FreeHand Code");
 const data = path.join(
   os.homedir(),

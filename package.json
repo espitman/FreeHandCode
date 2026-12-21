@@ -1,12 +1,17 @@
 {
   "name": "freehand-code",
   "productName": "FreeHand Code",
-  "version": "0.1.82",
+  "version": "0.1.87",
   "private": true,
   "main": "main.js",
   "scripts": {
+    "native": "swiftc -O native/ComputerUse.swift -o core/computer-use",
+    "prestart": "npm run native",
+    "pretest": "npm run native",
+    "prebuild": "npm run native",
     "start": "electron .",
     "build": "electron-packager . 'FreeHand Code' --platform=darwin --arch=arm64 --out=dist --overwrite --icon=assets/icon.icns --app-bundle-id=local.freehandcode.desktop --protocol=freehand --protocol-name='FreeHand Chat' --ignore='^/(tests|dist|node_modules)($|/)' && codesign --force --deep --sign - 'dist/FreeHand Code-darwin-arm64/FreeHand Code.app'",
+    "postbuild": "swift scripts/install.swift",
     "test": "electron tests/smoke.js",
     "restart:verified": "node scripts/restart.js",
     "restart:after-reply": "node scripts/restart.js --after-reply"

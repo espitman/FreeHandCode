@@ -17,6 +17,8 @@ from pathlib import Path
 
 from freehand.runtime import providers
 from freehand import control, session
+import runpy
+computer = runpy.run_path(str(Path(__file__).with_name("computer.py")))
 
 BASE = "https://opencode.ai/inference/go/openai/v1"
 NATIVE_EFFORT = re.compile(r"^(deepseek-v4|glm-5|kimi-k3)")
@@ -174,7 +176,7 @@ def go_post(agent, url, headers, body, read_stream):
         raise RuntimeError("FreeHand Code requires the OpenCode Go endpoint")
     ctl = controls.get(agent.h.name) if hasattr(agent, "h") else None
     if ctl and not getattr(ctl.agent, "_compacting", False):
-        body = with_rules(body, ctl.project_rules)
+        body = computer["prepare"](ctl, with_rules(body, ctl.project_rules))
     accounts = json.loads(subprocess.check_output(
         [str(Path.home() / ".opencode/bin/opencode"), "auth", "export", "opencode"]
     ))
@@ -192,6 +194,8 @@ def go_post(agent, url, headers, body, read_stream):
         "Authorization": "Bearer " + token,
     }
     result = _post(agent, url, headers, body, read_stream)
+    if isinstance(result, dict):
+        computer["translate"](result)
     usage = (result.get("usage") or {}) if isinstance(result, dict) else {}
     charge = usage.pop("_go", None) or usage.get("opencode") or {}
     if ctl:
@@ -245,6 +249,28 @@ class AppController(control.Controller):
     project_rules = ""
 
     def observe(self, kind, data):
+        if kind == "delivered":
+            self.request_text = str(data.get("text", ""))
+            self.permission_hint = None
+            if computer["ui_request"](self.request_text):
+                self.ui_only = True
+        if kind in ("tool_start", "tool_end") and data.get("name") == "bash":
+            args = data.get("args") or {}
+            if str(args.get("command", "")).strip().startswith(computer["PREFIX"]):
+                if kind == "tool_start":
+                    self._turn_tools += 1
+                    self.emit({"type": kind, "name": "Computer Use",
+                               "args": {"description": args.get("description", "Computer Use")}})
+                else:
+                    result = str(data.get("result", ""))
+                    try:
+                        details = json.loads(result)
+                        error = details.get("error")
+                    except (ValueError, AttributeError):
+                        error = result
+                    self.emit({"type": kind, "name": "Computer Use", "ok": not error,
+                               "output": str(error or "Completed")[:400], "status": "error" if error else "done"})
+                return
         # The stock controller otherwise flattens failures into success events.
         if kind == "compaction_failed":
             self.emit({"type": kind, "note": "Compaction failed; keeping original context",
@@ -253,6 +279,16 @@ class AppController(control.Controller):
         super().observe(kind, data)
 
     def turn(self, text, images):
+        self.permission_stop = None
+        self.request_text = text
+        self.permission_hint = None
+        self.ui_only = computer["ui_request"](text)
+        if self.ui_only and not computer["settings"]():
+            self.emit({"type":"turn_end", "status":"error",
+                       "summary":computer["permission_message"](self, "disabled")})
+            return False
+        self.capture = None
+        self.computer_mode = None
         # A model/effort chosen mid-turn applies to the next queued question,
         # before that question starts -- not only after the whole queue drains.
         if self.pending:
@@ -262,7 +298,10 @@ class AppController(control.Controller):
                     self.apply_pending()
                 finally:
                     self.busy = True
-        return super().turn(text, images)
+        completed = super().turn(text, images)
+        if self.permission_stop and self._interrupted_event is not None:
+            self._interrupted_event.update(status="error", summary=self.permission_stop)
+        return completed
 
 
 
@@ -293,6 +332,7 @@ def write_config(ctl, model, effort):
 
 def make_controller(d, cwd):
     ctl = AppController(d, Path(cwd))
+    computer["install"](ctl)
     ctl._suppress_user = False
     # Only the selected root is used. Do not duplicate its rules in the transcript.
     ctl.agent.cfg["project_instructions"] = False

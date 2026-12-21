@@ -560,7 +560,20 @@ app.once("browser-window-created", (_, win) => {
         const cleared=!chat.unread && !rowFor().classList.contains('unread');
         return [spinnerFa,spinnerEn,dot,cleared];
       })()`),[true,true,true,true])
+      const oldDialog = dialog.showOpenDialog;
+      dialog.showOpenDialog = async () => ({canceled:false,filePaths:["/System/Applications/TextEdit.app"]});
+      try {
+        assert.equal(await run("api.computer().then(s => s.name)"), "");
+        assert.equal(await run("api.computer('auto').then(s => s.auto)"), true);
+        assert.equal(await run("api.computer().then(s => s.auto)"), true);
+        assert.equal(await run("api.computer('choose').then(s => s.name)"), "TextEdit");
+        assert.equal(await run("api.computer('screen').then(s => s.screen)"), true);
+        assert.equal(await run("api.computer('off').then(s => s.name)"), "");
+      } finally {
+        dialog.showOpenDialog = oldDialog;
+      }
       assert.deepEqual(await run(`(() => {
+        if (!document.getElementById('computer-choose')) throw Error('Computer Use settings missing');
         const pop=document.getElementById('settings-pop');
         const btn=document.getElementById('settings');
         localStorage.setItem('swapSendKeys','0');
