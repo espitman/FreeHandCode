@@ -306,10 +306,10 @@ ipcMain.handle("reorder-queue", async (_ev, { session, cwd, order } = {}) => {
   if (cwd && !approved.has(cwd)) throw Error("Please reopen the project");
   return await bridge.reorderQueue({ session, cwd, order });
 });
-ipcMain.handle("rewind", async (_ev, { session, cwd, n, what } = {}) => {
+ipcMain.handle("rewind", async (_ev, { session, cwd, n, what, userMessages, target } = {}) => {
   if (!session) throw Error("No session to rewind");
   if (cwd && !approved.has(cwd)) throw Error("Please reopen the project");
-  const r = await bridge.rewind({ session, cwd, n, what });
+  const r = await bridge.rewind({ session, cwd, n, what, user_messages: userMessages, target });
   return r.result;
 });
 ipcMain.handle(

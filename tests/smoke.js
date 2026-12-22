@@ -259,6 +259,50 @@ app.once("browser-window-created", (_, win) => {
         document.querySelector('.message.user .user-bubble').textContent.trim(),
         current.messages.length]`),[1,"بدون استفاده از ابزار فقط بنویس FH43",2])
       assert.deepEqual(await run(`(() => {
+        const before=current.messages.length;
+        current.messages.push(
+          {role:'user',text:'sent while busy',queued:true},
+          {role:'assistant',text:'answer'},
+          {role:'user',text:'target message'}
+        );
+        messages(true);
+        const rows=[...document.querySelectorAll('#messages .message.user')];
+        const queued=rows.at(-2),normal=rows.at(-1);
+        const ctx=rewindContext(current,current.messages.length-1);
+        const result=[
+          !!queued.querySelector('.meta .edit'),
+          !!queued.querySelector('.meta .rewind'),
+          !!normal.querySelector('.meta .edit'),
+          !!normal.querySelector('.meta .rewind'),
+          ctx.target,
+          ctx.userMessages.length,
+          ctx.userMessages.some(m=>m.text==='sent while busy')
+        ];
+        current.messages.length=before;messages(true);
+        return result;
+      })()`),[false,false,true,true,1,2,false]);
+      assert.deepEqual(await run(`(() => {
+        const before=current.messages.length;
+        const oldWaiting=waiting.get(current);
+        const oldQueue=current.queue?JSON.parse(JSON.stringify(current.queue)):null;
+        const sid='smoke-steer-1';
+        syncWaiting(current,{queued_messages:[
+          {id:sid,text:'steer now',mode:'steer'},
+          {id:'smoke-queue-1',text:'later',mode:'queue'}
+        ]});
+        const row=current.messages.at(-1);
+        const queueNow=(waiting.get(current)||[]).map(x=>x.mode+':'+x.text);
+        const pending=!!row.steerPending;
+        eventReceived({type:'user',session:current.session,text:'steer now',queued:true,queue_id:sid});
+        const matches=current.messages.filter(m=>m.role==='user'&&m.text==='steer now').length;
+        const delivered=row.queued===true&&!row.steerPending;
+        current.messages.length=before;
+        if(oldWaiting===undefined) waiting.delete(current); else waiting.set(current,oldWaiting);
+        if(oldQueue) current.queue=oldQueue; else delete current.queue;
+        persistQueue(current);messages(true);
+        return [queueNow.join('|'),row.role,pending,row.queued,matches,delivered];
+      })()`),['queue:later','user',true,true,1,true]);
+      assert.deepEqual(await run(`(() => {
         renderAccount({email:'saeed.heidari@example.com'})
         return [document.getElementById('account-avatar').textContent,
           document.getElementById('account-name').textContent,

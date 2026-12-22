@@ -37,6 +37,7 @@ let chats = [],
   diffSeq = 0;
 const waiting = new Map();
 const localPending = new Map();
+const promotedSteers = new WeakMap();
 let attachments = [];
 let editingIndex = -1;
 const picker = $("model");
@@ -2263,37 +2264,83 @@ function renderWaiting() {
     boxEl.append(more);
   }
 }
+function promotedSteerIds(chat) {
+  if (!promotedSteers.has(chat)) promotedSteers.set(chat, new Set());
+  return promotedSteers.get(chat);
+}
+function markPromotedSteer(chat, id) {
+  if (chat && id) promotedSteerIds(chat).add(id);
+}
+function clearPendingSteers(chat) {
+  if (!chat?.messages?.length) return false;
+  let removed = false;
+  for (let i = chat.messages.length - 1; i >= 0; i--) {
+    if (chat.messages[i].role === "user" && chat.messages[i].steerPending) {
+      chat.messages.splice(i, 1);
+      removed = true;
+    }
+  }
+  return removed;
+}
 function syncWaiting(chat, state) {
   if (!chat || !state) return;
   const entries = Array.isArray(state.queued_messages)
     ? state.queued_messages
     : (state.queued || []).map((text) => ({ text }));
   const previous = waiting.get(chat) || [];
-  waiting.set(
-    chat,
-    entries.map((entry) => {
-      const mode = entry.mode || "steer";
-      const old = previous.find((x) =>
-        entry.id
-          ? x.id === entry.id
-          : x.text === entry.text && x.mode === mode,
-      );
-      const local = localPending.get((entry.text || "(see the attachment)") + "\0" + mode);
-      const files = Array.isArray(entry.files)
-        ? cleanAttachments(entry.files)
-        : [];
-      return {
-        id: entry.id || old?.id || localQueueId(),
-        text: entry.text,
-        mode,
-        images: old?.images?.length ? old.images : local || files,
-      };
-    }),
-  );
+  const seen = promotedSteerIds(chat);
+  const queue = [];
+  let promoted = false;
+  for (const entry of entries) {
+    const mode = entry.mode || "steer";
+    const old = previous.find((x) =>
+      entry.id
+        ? x.id === entry.id
+        : x.text === entry.text && x.mode === mode,
+    );
+    const local = localPending.get((entry.text || "(see the attachment)") + "\0" + mode);
+    const files = Array.isArray(entry.files)
+      ? cleanAttachments(entry.files)
+      : [];
+    const item = {
+      id: entry.id || old?.id || localQueueId(),
+      text: entry.text,
+      mode,
+      images: old?.images?.length ? old.images : local || files,
+    };
+    if (mode !== "steer") {
+      queue.push(item);
+      continue;
+    }
+    if (item.id && seen.has(item.id)) continue;
+    if (item.id) seen.add(item.id);
+    const last = chat.messages.at(-1);
+    if (last && last.role === "assistant" && !last.text) chat.messages.pop();
+    const message = { role: "user", text: item.text || "", queued: true, at: Date.now() };
+    if (item.images?.length) message.images = item.images;
+    if (item.id)
+      Object.defineProperty(message, "steerId", {
+        value: item.id,
+        enumerable: false,
+        configurable: true,
+      });
+    Object.defineProperty(message, "steerPending", {
+      value: true,
+      writable: true,
+      enumerable: false,
+      configurable: true,
+    });
+    chat.messages.push(message);
+    const key = (item.text || "(see the attachment)") + "\0steer";
+    if (localPending.get(key) === item.images) localPending.delete(key);
+    promoted = true;
+  }
+  waiting.set(chat, queue);
   persistQueue(chat);
   if (current === chat) {
     waitingExpanded = false;
     renderWaiting();
+    if (promoted) messages(false);
   }
 }
 function dropWaiting(chat, ev) {
@@ -2879,25 +2926,27 @@ function messages(force) {
             .catch((e) => status(e.message));
         };
         meta.append(copy, bookmarkButton(m));
-        const edit = document.createElement("button");
-        edit.className = "edit";
-        edit.type = "button";
-        edit.title = "Edit from here";
-        edit.setAttribute("aria-label", "Edit from here");
-        edit.append(icon("square-pen"));
-        edit.onclick = () => {
-          editingIndex = index;
-          messages();
-        };
-        meta.append(edit);
-        const rewind = document.createElement("button");
-        rewind.className = "rewind";
-        rewind.type = "button";
-        rewind.title = "Rewind chat to here (files are not changed)";
-        rewind.setAttribute("aria-label", "Rewind chat to here");
-        rewind.append(icon("undo-2"));
-        rewind.onclick = () => rewindTo(index);
-        meta.append(rewind);
+        if (!m.queued) {
+          const edit = document.createElement("button");
+          edit.className = "edit";
+          edit.type = "button";
+          edit.title = "Edit from here";
+          edit.setAttribute("aria-label", "Edit from here");
+          edit.append(icon("square-pen"));
+          edit.onclick = () => {
+            editingIndex = index;
+            messages();
+          };
+          meta.append(edit);
+          const rewind = document.createElement("button");
+          rewind.className = "rewind";
+          rewind.type = "button";
+          rewind.title = "Rewind chat to here (files are not changed)";
+          rewind.setAttribute("aria-label", "Rewind chat to here");
+          rewind.append(icon("undo-2"));
+          rewind.onclick = () => rewindTo(index);
+          meta.append(rewind);
+        }
         el.append(meta);
       }
     } else {
@@ -2985,6 +3034,15 @@ function updateScrollBottom() {
   const gap = area.scrollHeight - area.scrollTop - area.clientHeight;
   $("scroll-bottom").hidden = gap <= 48;
 }
+function rewindContext(c, index) {
+  const userMessages = c.messages
+    .filter((m) => m.role === "user" && !m.queued)
+    .map((m) => ({ text: m.text || "" }));
+  const target = c.messages
+    .slice(0, index)
+    .filter((m) => m.role === "user" && !m.queued).length;
+  return { userMessages, target };
+}
 async function rewindTo(index) {
   const c = current;
   if (!c) return;
@@ -2996,9 +3054,16 @@ async function rewindTo(index) {
     )
   )
     return;
-  const n = c.messages.slice(0, index).filter((m) => m.role === "user").length;
+  const { userMessages, target } = rewindContext(c, index);
   try {
-    await api.rewind({ session: c.session, cwd: c.cwd, n, what: "conversation" });
+    await api.rewind({
+      session: c.session,
+      cwd: c.cwd,
+      n: target,
+      userMessages,
+      target,
+      what: "conversation",
+    });
     c.messages.length = index;
     editingIndex = -1;
     save();
@@ -3014,9 +3079,16 @@ async function commitEdit(index, value, original) {
   if (running) return status("Wait for the current reply to finish");
   const c = current;
   if (!c?.session) return status("Session is still starting…");
-  const n = c.messages.slice(0, index).filter((m) => m.role === "user").length;
+  const { userMessages, target } = rewindContext(c, index);
   try {
-    await api.rewind({ session: c.session, cwd: c.cwd, n, what: "conversation" });
+    await api.rewind({
+      session: c.session,
+      cwd: c.cwd,
+      n: target,
+      userMessages,
+      target,
+      what: "conversation",
+    });
     editingIndex = -1;
     c.messages.length = index;
     save();
@@ -3302,6 +3374,7 @@ function eventReceived(e) {
       failed.at ||= Date.now();
       finishTaskUsage(running, failed);
       if (current !== running) markUnread(running);
+      clearPendingSteers(running);
       running = null;
       statusModel = "";
     statusEffort = "";
@@ -3470,10 +3543,36 @@ function eventReceived(e) {
     }
     case "user": {
       if (!usageStarts.has(c)) startTaskUsage(c);
-      const last = c.messages.at(-1);
-      if (last && last.role === "assistant" && !last.text) c.messages.pop();
+      if (e.queue_id) markPromotedSteer(c, e.queue_id);
       const removed = dropWaiting(c, e);
       const files = Array.isArray(e.files) ? cleanAttachments(e.files) : [];
+      const pendingIndex = c.messages.findIndex(
+        (m) =>
+          m.role === "user" &&
+          (e.queue_id ? m.steerId === e.queue_id : m.steerPending && m.text === e.text),
+      );
+      if (pendingIndex >= 0) {
+        const userMessage = c.messages[pendingIndex];
+        userMessage.queued = !!e.queued;
+        userMessage.at = Date.now();
+        if (e.text) userMessage.text = e.text;
+        if (e.model) userMessage.model = e.model;
+        if (e.effort) userMessage.effort = e.effort;
+        if (removed?.images?.length) userMessage.images = removed.images;
+        else if (files.length && !userMessage.images?.length) userMessage.images = files;
+        try {
+          delete userMessage.steerPending;
+        } catch {}
+        if (current === c) {
+          waitingExpanded = false;
+          renderWaiting();
+          messages(false);
+          renderTimeline();
+        }
+        return;
+      }
+      const last = c.messages.at(-1);
+      if (last && last.role === "assistant" && !last.text) c.messages.pop();
       const userMessage = { role: "user", text: e.text, queued: !!e.queued, at: Date.now() };
       if (e.model) userMessage.model = e.model;
       if (e.effort) userMessage.effort = e.effort;
@@ -3545,6 +3644,7 @@ function eventReceived(e) {
       if (e.state) syncWaiting(c, e.state);
       waiting.set(c, []);
       waitingExpanded = false;
+      const dropped = clearPendingSteers(c);
       closeSteps(activeReply(c), null, "done");
       if (running === c) {
         running = null;
@@ -3555,7 +3655,10 @@ function eventReceived(e) {
         refreshChanges(c);
       } else {
         persistQueue(c);
-        if (current === c) renderWaiting();
+        if (current === c) {
+          renderWaiting();
+          if (dropped) messages(false);
+        }
       }
       setTimeout(resumeQueuedChats, 0);
       return;

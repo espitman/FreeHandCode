@@ -5,6 +5,7 @@ sessions: steer a running turn, queue a follow-up turn, stop, and unqueue.
 """
 import base64
 import binascii
+import difflib
 import json
 import os
 import re
@@ -282,7 +283,6 @@ class AppController(control.Controller):
         self.cursor_point = None
         self.permission_stop = None
         self.permission_hint = None
-        self.ui_only = False
         self.capture = None
         self.computer_mode = None
         # A model/effort chosen mid-turn applies to the next queued question,
@@ -451,6 +451,57 @@ def reorder_queue(ctl, order):
     ctl.emit({"type": "queue_changed", "state": ctl.state()})
 
 
+def _shown_user_text(ctl, text):
+    """The text the desktop shows for a journal user message, not its attachment wrapper."""
+    table = getattr(ctl, "_attachment_display", None)
+    info = table.get(text) if isinstance(table, dict) else None
+    if isinstance(info, dict) and isinstance(info.get("text"), str):
+        return info["text"]
+    value = str(text or "")
+    marker = "\n\n<attachments>\n"
+    if marker in value:
+        head, tail = value.rsplit(marker, 1)
+        if tail.rstrip().endswith("</attachments>"):
+            value = head
+    if value.strip() == "(see the image)":
+        return ""
+    return value
+
+
+def _resolve_rewind_index(ctl, fallback, user_messages, target):
+    """Line the desktop's visible user messages up with the runtime's non-queued turns.
+
+    A desktop chat can miss messages the runtime kept (or the reverse) after an old
+    edit. Align the two histories by text before naming the runtime message to rewind.
+    """
+    if not isinstance(user_messages, list) or not user_messages:
+        return fallback
+    try:
+        target = int(target)
+    except (TypeError, ValueError):
+        return fallback
+    if target < 0 or target >= len(user_messages):
+        return fallback
+    asked = ctl.asked()
+    runtime = [str(_shown_user_text(ctl, e.get("text", "")) or "").strip()[:2000] for e in asked]
+    local = []
+    for item in user_messages:
+        text = item.get("text", "") if isinstance(item, dict) else item
+        local.append(str(text or "").strip()[:2000])
+    if not runtime or not local:
+        return fallback
+    blocks = difflib.SequenceMatcher(None, runtime, local, autojunk=False).get_opcodes()
+    for tag, i1, i2, j1, j2 in blocks:
+        if tag == "equal" and j1 <= target < j2:
+            return i1 + (target - j1)
+    wanted = local[target]
+    matches = [i for i, text in enumerate(runtime) if text == wanted]
+    if matches:
+        occurrence = sum(1 for text in local[: target + 1] if text == wanted) - 1
+        return matches[min(occurrence, len(matches) - 1)]
+    return fallback
+
+
 def handle(msg):
     cmd = msg.get("cmd")
     rid = msg.get("id")
@@ -527,7 +578,10 @@ def handle(msg):
             ctl = get_session(sid, cwd) if sid else None
             if ctl is None:
                 raise RuntimeError("No session to rewind")
-            result = ctl.rewind(int(msg.get("n")), msg.get("what") or "conversation")
+            n = int(msg.get("n"))
+            if "user_messages" in msg:
+                n = _resolve_rewind_index(ctl, n, msg.get("user_messages"), msg.get("target"))
+            result = ctl.rewind(n, msg.get("what") or "conversation")
             send({"type": "reply", "id": rid, "ok": True, "result": result})
         elif cmd == "stop":
             sid = msg.get("session")
