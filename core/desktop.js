@@ -55,6 +55,7 @@ if (replacing) {
 }
 let busy = false;
 let activeSession = null;
+let starting = 0;
 const approved = new Set(read("approved", []));
 
 function createWindow() {
@@ -343,6 +344,18 @@ ipcMain.handle(
       !catalog.valid(model, effort === "auto" ? "" : effort)
     )
       throw Error("Select an available OpenCode Go model");
+    if (busy && (!session || session !== activeSession)) {
+      const live = await liveBusySessions();
+      if (!live || (live.length > 0) || starting > 0) {
+        if (live?.length) {
+          busy = true;
+          activeSession = live[0];
+        }
+      } else {
+        busy = false;
+        activeSession = null;
+      }
+    }
     if (busy && (!session || session !== activeSession))
       throw Error("Agent is busy in another chat");
     const wasBusy = busy;
@@ -351,7 +364,12 @@ ipcMain.handle(
       busy = true;
       activeSession = session || null;
     }
+    let ownsStart = false;
     try {
+      if (!wasBusy) {
+        ownsStart = true;
+        starting++;
+      }
       if (automatic) {
         const decision = new AbortController();
         decisions.add(decision);
@@ -387,9 +405,29 @@ ipcMain.handle(
         activeSession = null;
       }
       throw e;
+    } finally {
+      if (ownsStart) starting = Math.max(0, starting - 1);
     }
   },
 );
+
+async function liveBusySessions() {
+  try {
+    const result = await bridge.state();
+    return Array.isArray(result.sessions) ? result.sessions : [];
+  } catch {
+    return null;
+  }
+}
+
+ipcMain.handle("agent-state", async () => {
+  const live = await liveBusySessions();
+  if (!live) return { busy, activeSession };
+  if (!live.length && starting > 0) return { busy: true, activeSession };
+  busy = live.length > 0;
+  activeSession = busy ? activeSession && live.includes(activeSession) ? activeSession : live[0] : null;
+  return { busy, activeSession };
+});
 
 ipcMain.handle("stop", async () => {
   for (const d of decisions) d.abort(Error("Stopped"));

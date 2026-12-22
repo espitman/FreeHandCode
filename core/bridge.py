@@ -770,6 +770,9 @@ def handle(msg):
                     pass
             send({"type": "reply", "id": rid, "ok": True})
             return False
+        elif cmd == "state":
+            sessions = [sid for sid, ctl in controls.items() if getattr(ctl, "busy", False)]
+            send({"type": "reply", "id": rid, "ok": True, "sessions": sessions})
         elif cmd == "ping":
             send({"type": "reply", "id": rid, "ok": True})
         else:

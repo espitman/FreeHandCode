@@ -145,6 +145,20 @@ app.once("browser-window-created", (_, win) => {
             JSON.stringify(msg) +
             ";document.getElementById('send').click()",
         );
+        if (!msg.startsWith("Repeat")) {
+          await until(() => run("!!current?.messages.some(m=>m.role==='user')"));
+          assert.equal(await run("current.title"), msg);
+          assert.equal(
+            await run("document.getElementById('title').textContent"),
+            msg,
+          );
+          assert.equal(
+            await run(
+              "[...document.querySelectorAll('.thread')].some(r=>r.textContent.includes(current.title))",
+            ),
+            true,
+          );
+        }
         await until(() =>
           run("document.getElementById('send').title==='Send'"),
         );

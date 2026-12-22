@@ -122,6 +122,10 @@ function rewind(args) {
   return request("rewind", args);
 }
 
+function state() {
+  return request("state");
+}
+
 function shutdown() {
   const c = child;
   child = null;
@@ -134,4 +138,4 @@ function shutdown() {
   } catch {}
 }
 
-module.exports = { send, stop, unqueue, editQueue, reorderQueue, rewind, onEvent, shutdown };
+module.exports = { send, state, stop, unqueue, editQueue, reorderQueue, rewind, onEvent, shutdown };

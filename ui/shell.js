@@ -2906,6 +2906,16 @@ function textDirection(text) {
   }
   return rtl > ltr ? "rtl" : ltr > rtl ? "ltr" : "auto";
 }
+function titleFromMessage(text) {
+  const line = String(text || "").split(/\r?\n/).map((s) => s.trim()).find(Boolean) || "";
+  if (!line) return "";
+  const clean = line.replace(/\s+/g, " ");
+  if (clean.length <= 80) return clean;
+  let cut = clean.slice(0, 79);
+  const space = cut.lastIndexOf(" ");
+  if (space > 40) cut = cut.slice(0, space);
+  return cut.replace(/[ ,;:-]+$/, "") + "…";
+}
 function syncBoxDir() {
   box.dir = textDirection(box.value);
 }
@@ -3302,9 +3312,11 @@ async function send(mode) {
   closeSkills();
   if (running) {
     if (!mode) return api.stop();
-    if (current !== running)
-      return status("Agent is busy in another chat");
-    if (!choices.some((m) => m.id === picker.value))
+    if (current !== running) await reconcileRunning();
+    if (running) {
+      if (current !== running)
+        return status("Agent is busy in another chat");
+      if (!choices.some((m) => m.id === picker.value))
       return status("Select an available OpenCode Go model");
     const prompt = box.value.trim();
     if (!prompt && !attachments.length) return;
@@ -3348,7 +3360,8 @@ async function send(mode) {
       scheduleDraftSave();
       status(e.message);
     }
-    return;
+      return;
+    }
   }
   if (!choices.some((m) => m.id === picker.value))
     return status("Select an available OpenCode Go model");
@@ -3375,8 +3388,11 @@ async function send(mode) {
   resize();
   renderAttachments();
   saveDraft(c);
-  if (!c.messages.length && c.title === "New chat")
+  if (!c.messages.length && c.title === "New chat") {
     c.awaitingTitle = true;
+    const title = titleFromMessage(prompt);
+    if (title) c.title = title;
+  }
   const userMessage = { role: "user", text: prompt, at: Date.now() };
   if (outgoing.length) userMessage.images = outgoing;
   c.messages.push(userMessage, {
@@ -3428,8 +3444,11 @@ async function resumeChatQueue(chat, items) {
   running = chat;
   statusModel = model === "auto" ? "" : model;
   statusEffort = model === "auto" ? "" : effort;
-  if (!chat.messages.length && chat.title === "New chat")
+  if (!chat.messages.length && chat.title === "New chat") {
     chat.awaitingTitle = true;
+    const title = titleFromMessage(first.text || "");
+    if (title) chat.title = title;
+  }
   const userMessage = { role: "user", text: first.text || "", at: Date.now() };
   if (outgoing.length) userMessage.images = outgoing;
   chat.messages.push(userMessage, {
@@ -3504,6 +3523,33 @@ function resumeQueuedChats() {
 }
 function findChat(session) {
   return (session && chats.find((c) => c.session === session)) || running;
+}
+async function reconcileRunning() {
+  if (!running) return null;
+  try {
+    const state = await api.agentState();
+    if (state?.busy) {
+      const owner = state.activeSession && chats.find((c) => c.session === state.activeSession);
+      if (owner && owner !== running) {
+        running = owner;
+        draw();
+      }
+      return running;
+    }
+  } catch {
+    return running;
+  }
+  const stale = running;
+  running = null;
+  statusModel = "";
+  statusEffort = "";
+  closeSteps(activeReply(stale), null, "done");
+  clearPendingSteers(stale);
+  save();
+  draw();
+  refreshChanges(stale);
+  setTimeout(resumeQueuedChats, 0);
+  return null;
 }
 // Keep account snapshots out of the saved conversation.
 const usageStarts = new WeakMap();
@@ -4603,8 +4649,13 @@ async function refreshUsage(force = false) {
 refreshUsage(true);
 setInterval(() => refreshUsage(true), 60000);
 setInterval(() => {
-  if (running && current?.session) refreshChatStats();
+  if (!running) return;
+  reconcileRunning();
+  if (current?.session) refreshChatStats();
 }, 4000);
+window.addEventListener("focus", () => {
+  if (running) reconcileRunning();
+});
 document.addEventListener("visibilitychange", () => {
   if (!document.hidden) refreshUsage();
 });

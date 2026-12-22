@@ -28,6 +28,7 @@ contextBridge.exposeInMainWorld("api", {
     }
   },
   send: (data) => ipcRenderer.invoke("send", data),
+  agentState: () => ipcRenderer.invoke("agent-state"),
   stop: () => ipcRenderer.invoke("stop"),
   unqueue: (data) => ipcRenderer.invoke("unqueue", data),
   editQueue: (data) => ipcRenderer.invoke("edit-queue", data),

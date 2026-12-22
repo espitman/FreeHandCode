@@ -40,7 +40,7 @@ function isApp(pid) {
     return false;
   }
 }
-function idle(after) {
+function idle(after, checkSteps = true) {
   const chats = read(path.join(data, "chats.json"));
   return (
     (!after ||
@@ -52,7 +52,8 @@ function idle(after) {
     chats.every(
       (c) =>
         !c.queue?.length &&
-        !c.messages.at(-1)?.steps?.some((s) => s.status === "running"),
+        (!checkSteps ||
+          !c.messages.at(-1)?.steps?.some((s) => s.status === "running")),
     )
   );
 }
@@ -78,17 +79,18 @@ async function restart() {
     note("Scheduled after reply, worker " + child.pid);
     return;
   }
-  if (process.argv[2] === "--worker") {
+  const worker = process.argv[2] === "--worker";
+  if (worker) {
     if (old !== Number(process.argv[3]) || version !== process.argv[5])
       throw Error("Target changed");
     await waitFor(
-      () => idle(Number(process.argv[4])),
+      () => idle(Number(process.argv[4]), false),
       1800000,
       "Reply or queue timeout",
     );
     await delay(1500);
   }
-  if (!idle(0) || owner() !== old || !isApp(old))
+  if (!idle(0, !worker) || owner() !== old || !isApp(old))
     throw Error("Previous instance busy or changed");
   if (
     read(path.join(bundle, "Contents/Resources/app/package.json")).version !==
@@ -122,7 +124,7 @@ async function restart() {
     "No verified replacement window. Previous process retained",
   );
   await delay(1000);
-  if (!isApp(next) || owner() !== old || !isApp(old) || !idle(0))
+  if (!isApp(next) || owner() !== old || !isApp(old) || !idle(0, !worker))
     throw Error("Handoff cancelled before closing previous process");
   note("Window ready " + next + ", closing " + old);
   try {
