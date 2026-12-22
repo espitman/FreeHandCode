@@ -1,42 +1,31 @@
 const assert = require("node:assert/strict");
-const { route } = require("../core/auto");
+const {route} = require("../core/auto");
 const models = [
-  { id: "deepseek-v4.1-flash", efforts: ["low", "high", "max"] },
-  { id: "deepseek-v4-pro", efforts: ["high", "max"] },
-  { id: "beam", training: true, efforts: ["medium"], vision: true },
-  { id: "minimax-m4", efforts: ["low", "medium", "high", "max"], vision: true },
+  {id:"a",efforts:["low","high"]},
+  {id:"b",efforts:["high","max"],vision:true},
+  {id:"training",training:true,efforts:["medium"]},
 ];
-async function test() {
-  const pick = (data, tier) =>
-    route(
-      models,
-      { model: "auto", effort: "auto", ...data },
-      new AbortController().signal,
-      async () => tier,
-    );
-  assert.equal((await pick({}, "hard")).model, "deepseek-v4-pro");
-  assert.equal((await pick({ effort: "low" }, "hard")).effort, "low");
-  assert.equal(
-    (await pick({ model: "minimax-m4" }, "simple")).model,
-    "minimax-m4",
-  );
-  assert.equal((await pick({ images: [{}] }, "simple")).model, "minimax-m4");
-  assert.equal(
-    (await pick({ effort: "medium" }, "simple")).model,
-    "minimax-m4",
-  );
-  const failure = async () => {
-    throw Error("offline");
+async function test(){
+  const calls = [];
+  const score = async (state,questions) => {
+    calls.push({state, keys:Object.keys(questions)});
+    return Object.fromEntries(Object.keys(questions).map(k=>[k,{noul:({m0:.1,m1:.9,e0:.2,e1:.5,e2:.8})[k]}]));
   };
-  const input = { model: "auto", effort: "auto" };
-  assert.deepEqual(
-    await route(models, input, new AbortController().signal, failure),
-    { model: "deepseek-v4.1-flash", effort: "high", fallback: true },
-  );
-  await assert.rejects(route(models, input, AbortSignal.abort(), failure));
-  await assert.rejects(pick({ effort: "unsupported" }, "hard"));
+  const pick = (opts, predict=score) => route(models,{model:"auto",effort:"auto",...opts},new AbortController().signal,predict);
+  assert.deepEqual(await pick({model:"a",effort:"high"}),{model:"a",effort:"high",fallback:false});
+  assert.equal(calls.length,0);
+  assert.deepEqual(await pick({}),{model:"b",effort:"max",fallback:false});
+  assert.deepEqual(calls.at(-1).state.candidates.map(c=>c.id),["a","b"]);
+  assert.deepEqual(await pick({model:"a"}),{model:"a",effort:"high",fallback:false});
+  assert.deepEqual(calls.at(-1).keys,["e0","e1"]);
+  assert.deepEqual(await pick({effort:"high"}),{model:"b",effort:"high",fallback:false});
+  assert.deepEqual(calls.at(-1).keys,["m0","m1"]);
+  assert.equal((await pick({images:[{}]})).model,"b");
+  assert.equal((await pick({effort:"low"})).model,"a");
+  for (const fail of [async()=>{throw Error("offline")},async()=>({m0:{noul:2}})]) {
+    assert.deepEqual(await pick({},fail),{model:"a",effort:"low",fallback:true});
+  }
+  await assert.rejects(route(models,{model:"auto"},AbortSignal.abort(),score));
+  await assert.rejects(pick({effort:"unsupported"}));
 }
-test().catch((e) => {
-  console.error(e);
-  process.exitCode = 1;
-});
+test().catch(error=>{console.error(error);process.exitCode=1});

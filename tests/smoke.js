@@ -615,7 +615,12 @@ app.once("browser-window-created", (_, win) => {
       assert.deepEqual(await run(`(async () => {
         const chat=current;
         const before=Array.isArray(chat.sources)?chat.sources.length:0;
-        addSource(chat,{type:'web',title:'Web search · smoke',detail:'smoke',url:'https://example.com'});
+        const web = args => sourceFromToolEvent({type:'tool_start',name:'bash',args});
+        if(web({command:"search web",query:"local"}) || web({source_url:"file:///private"}))
+          throw Error("Inferred or unsafe web source");
+        const source = web({search_query:'smoke',source_url:'https://example.com'});
+        if(source.title !== 'Web search · smoke') throw Error("Missing web metadata");
+        addSource(chat,source);
         addSource(chat,{type:'clipboard',title:'clipboard-smoke.png',detail:'Clipboard image'});
         renderSources();
         const rows=[...document.querySelectorAll('#source-list .source-row')];

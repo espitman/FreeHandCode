@@ -13,7 +13,9 @@ with tempfile.TemporaryDirectory() as folder:
     ctl = SimpleNamespace(agent=SimpleNamespace(cancel=lambda:None, tool_bash=lambda args,k:"shell", _check_cancel=lambda:None))
     adapter["install"](ctl)
     body = {"model":"test", "tools":[{"type":"function"}], "messages":[]}
-    assert adapter["prepare"](ctl,body) == body
+    disabled = adapter["prepare"](ctl,body)["tools"][-1]["function"]
+    assert disabled["name"] == "computer_use"
+    assert "action" not in disabled["parameters"]["properties"]
     cfg.write_text(json.dumps({"path":"/Applications/Test.app","screen":False}))
     tool = adapter["prepare"](ctl,body)["tools"][-1]["function"]
     assert tool["name"] == "computer_use"
@@ -26,7 +28,7 @@ with tempfile.TemporaryDirectory() as folder:
         assert json.loads(run.call_args.kwargs["input"])["path"] == "/Applications/Test.app"
         cfg.write_text("{}")
         assert "Auto" in ctl.agent.tool_bash(args,1)
-        assert run.call_count == 2
+        assert run.call_count == 1
     assert "Blocked" in ctl.agent.tool_bash({"command":"pwd"},1)
     ctl.ui_only = False
     ctl.permission_stop = None
@@ -91,37 +93,15 @@ with tempfile.TemporaryDirectory() as folder:
     assert history["messages"][0]["tool_calls"][0]["function"]["name"] == "bash"
     assert "error" in json.loads(ctl.agent.tool_bash({"command":"computer_use []"},1))
 
-    recent = adapter["recent_task"]
-    prior = {"role":"user","content":"Open Demo and inspect"}
-    fn = {"name":"bash","arguments":json.dumps({"command":"computer_use " + json.dumps(
-        {"app":"Demo","action":"press","label":"Send"})})}
-    transcript = [prior, {"role":"assistant","tool_calls":[{"function":fn}]},
-                  {"role":"tool","content":"Enable Accessibility"},
-                  {"role":"user","content":"[harness] turn 8"},
-                  {"role":"assistant","content":"Permission denied"}]
-    assert recent(transcript)["target"] == {"app":"Demo"}
-    assert recent(transcript + [prior])["requests"] == [prior["content"]] * 2
-    assert not recent([prior])
-    cfg.write_text(json.dumps({"auto":True}))
-    for decision in ("OTHER", "", "CHECK"):
-        ctl.request_text = "arbitrary input"
-        ctl.recent_task = recent(transcript)
-        ctl.retry_actions = []
-        predictions = []
-        def predict(payload):
-            predictions.append(payload)
-            return {"choices":[{"message":{"content":decision}}]}
-        adapter["route_check"](ctl, "test", predict)
-        adapter["route_check"](ctl, "test", predict)
-        assert len(predictions) == 1
-        assert bool(ctl.retry_actions) == (decision == "CHECK")
-    prepared = adapter["prepare"](ctl,body)
-    for expected in ["activate","inspect"]:
-        call = adapter["retry_call"](ctl,prepared)["output"]["tool_calls"][0]
-        command = json.loads(call["function"]["arguments"])["command"]
-        args = json.loads(command.removeprefix("computer_use "))
-        assert args["app"] == "Demo" and args["action"] == expected and "label" not in args
-    assert adapter["retry_call"](ctl,prepared) is None
+    ctl.ui_only = False
+    shell = {"type":"function","function":{"name":"bash","parameters":{"properties":{"command":{"type":"string"}}}}}
+    for prompt in ("روی دکمه کلیک نکن", "Open Finder and select the file", "Abre la calculadora", "try again"):
+        request = dict(body, tools=[shell], messages=[{"role":"user","content":prompt}])
+        prepared = adapter["prepare"](ctl,request)
+        assert [t["function"]["name"] for t in prepared["tools"]] == ["bash","computer_use"]
+        assert prepared["messages"][-1]["content"] == prompt
+        assert "source_url" in prepared["tools"][0]["function"]["parameters"]["properties"]
+        assert "source_url" not in shell["function"]["parameters"]["properties"]
     cfg.write_text(json.dumps({"path":"/Applications/Test.app"}))
     adapter["prepare"](ctl,body)
     with patch("subprocess.run") as run:

@@ -1,6 +1,5 @@
 import AppKit
 import Security
-import NaturalLanguage
 import ApplicationServices
 import ScreenCaptureKit
 
@@ -177,7 +176,7 @@ func secure(_ node: AXUIElement) -> Bool {
 }
 func requireFront(_ pid: pid_t) {
     if NSWorkspace.shared.frontmostApplication?.processIdentifier != pid {
-        fail("Target is not frontmost. Use activate and inspect again.")
+        fail("Target lost focus. Stop and let the user resume when ready.")
     }
 }
 func windows(_ pid: pid_t) -> [Object] {
@@ -211,10 +210,6 @@ func screenshot(_ pid: pid_t, _ id: CGWindowID) {
 
 let input = (try? JSONSerialization.jsonObject(with:FileHandle.standardInput.readDataToEndOfFile())) as? Object ?? [:]
 let action = input["action"] as? String ?? ""
-if action == "language" {
-    let request = input["request"] as? String ?? ""
-    respond(["language": NLLanguageRecognizer.dominantLanguage(for: request)?.rawValue ?? "und"])
-}
 if action == "status" {
     respond(["accessibility":AXIsProcessTrusted(), "screen":CGPreflightScreenCaptureAccess()])
 }

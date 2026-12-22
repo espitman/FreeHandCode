@@ -714,24 +714,15 @@ function addAttachmentSources(chat, list) {
 }
 function sourceFromToolEvent(e) {
   if (!e || e.type !== "tool_start") return null;
-  const name = String(e.name || "");
-  const args = e.args && typeof e.args === "object" ? e.args : {};
-  const blob = JSON.stringify(args).slice(0, 4000);
-  const namedWeb = /(web|search|browse|fetch|url|http|internet|google|bing|duckduckgo)/i.test(name);
-  const searchedWeb = /search/i.test(name) && /(web|internet|google|bing|duckduckgo)/i.test(blob);
-  if (!namedWeb && !searchedWeb) return null;
-  const pick = (...keys) => {
-    for (const key of keys) {
-      const value = args[key];
-      if (typeof value === "string" && value.trim()) return value.trim();
-    }
-    return "";
-  };
-  let query = pick("query", "q", "search_query", "searchQuery", "term", "text", "prompt");
-  let url = pick("url", "uri", "href", "link");
-  if (!url) {
-    const match = blob.match(/https?:\/\/[^\s"'\\]+/);
-    if (match) url = match[0];
+  const args = e.args || {};
+  const query = typeof args.search_query === "string" ? args.search_query.trim().slice(0, 500) : "";
+  let url = "";
+  if (typeof args.source_url === "string") {
+    try {
+      const parsed = new URL(args.source_url);
+      if (["http:", "https:"].includes(parsed.protocol) && !parsed.username && !parsed.password)
+        url = parsed.href;
+    } catch {}
   }
   if (!query && !url) return null;
   return {
@@ -2285,10 +2276,12 @@ async function updateTaskProgress(now = Date.now()) {
   pendingReports.add(chat);
   try {
     const text = await api.summarizeProgress({
-      model: statusModel || chat.model, context: report.context,
+      model: reply.model || statusModel || chat.model, context: report.context,
     }).catch(() => null);
     if (generation !== progressGeneration || chat !== running || chat.messages.at(-1) !== reply || reply.at) return;
-    reply.progress = { at: now, text: text || report.text };
+    reply.progressCheckedAt = now;
+    if (!text) return;
+    reply.progress = { at: now, text };
     if (current === chat) messages(false);
     scheduleSave();
   } finally {
@@ -2844,6 +2837,16 @@ function eventReceived(e) {
   } else if (activity) markUnread(c);
   switch (e.type) {
     case "model_call":
+      if (e.model) {
+        const reply = activeReply(c);
+        reply.model = e.model;
+        reply.effort = e.effort || "";
+        if (c === running) {
+          statusModel = reply.model;
+          statusEffort = reply.effort;
+          if (current === c) renderStatusModel();
+        }
+      }
       phase(activeReply(c), "waiting", "Waiting");
       break;
     case "reasoning":
@@ -2879,9 +2882,8 @@ function eventReceived(e) {
         label,
         description,
         command: (detail || "").slice(0, 4000),
+        source: sourceFromToolEvent(e),
       });
-      const source = sourceFromToolEvent(e);
-      if (source) addSource(c, source);
       break;
     }
     case "tool_output": {
@@ -2908,6 +2910,8 @@ function eventReceived(e) {
         [...steps].reverse().find((s) => s.kind === "tool" && s.status === "running");
       if (step) {
         step.status = e.ok === false ? "error" : "done";
+        if (step.source && step.status === "done") addSource(c, step.source);
+        delete step.source;
         step.endedAt = Date.now();
         if (typeof e.output === "string" && e.output) step.output = e.output.slice(0, 8000);
         if (typeof e.status === "string" && e.status) step.result = e.status;

@@ -192,16 +192,7 @@ def go_post(agent, url, headers, body, read_stream):
         "Authorization": "Bearer " + token,
     }
     if ctl and not getattr(ctl.agent, "_compacting", False):
-        if body.get("tools") and computer["settings"]():
-            def predict(payload):
-                response = _post(agent, url, headers, payload, read_stream)
-                record_charge(ctl, payload, response)
-                return response
-            computer["route_check"](ctl, body.get("model"), predict)
         body = computer["prepare"](ctl, with_rules(body, ctl.project_rules))
-        retry = computer["retry_call"](ctl, body)
-        if retry:
-            return retry
     result = _post(agent, url, headers, body, read_stream)
     if isinstance(result, dict):
         computer["translate"](result)
@@ -262,11 +253,6 @@ class AppController(control.Controller):
     project_rules = ""
 
     def observe(self, kind, data):
-        if kind == "delivered":
-            self.request_text = str(data.get("text", ""))
-            self.permission_hint = None
-            if computer["ui_request"](self.request_text):
-                self.ui_only = True
         if kind in ("tool_start", "tool_end") and data.get("name") == "bash":
             args = data.get("args") or {}
             if str(args.get("command", "")).strip().startswith(computer["PREFIX"]):
@@ -295,17 +281,8 @@ class AppController(control.Controller):
         self.inspections = {}
         self.cursor_point = None
         self.permission_stop = None
-        self.request_text = text
         self.permission_hint = None
-        self.agent.sync()
-        self.recent_task = computer["recent_task"](self.agent.items)
-        self.retry_target = None
-        self.retry_actions = []
-        self.ui_only = computer["ui_request"](text)
-        if self.ui_only and not computer["settings"]():
-            self.emit({"type":"turn_end", "status":"error",
-                       "summary":computer["permission_message"](self, "disabled")})
-            return False
+        self.ui_only = False
         self.capture = None
         self.computer_mode = None
         # A model/effort chosen mid-turn applies to the next queued question,
@@ -361,6 +338,8 @@ def make_controller(d, cwd):
             ctl._suppress_user = False
             return
         ev = annotate_event(ctl, ev)
+        if ev.get("type") == "model_call":
+            ev = {**ev, "model":ctl.agent.cfg.get("model"), "effort":ctl.agent.cfg.get("reasoning_effort")}
         if ev.get("type") == "user":
             model = ctl.pending.get("model") or ctl.agent.cfg.get("model") or ""
             effort = ctl.pending.get("reasoning_effort") or ctl.agent.cfg.get("reasoning_effort") or ""
