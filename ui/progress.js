@@ -1,14 +1,24 @@
 "use strict";
 
+// Only use a bounded, finalized tool result. Never forward the live stdout buffer.
+function excerpt(value, limit) {
+  const clean = String(value || "")
+    .replace(/-----BEGIN [^-]+-----[\s\S]*?(?:-----END [^-]+-----|$)/gi, "[redacted]")
+    .replace(/(?:\b(?:authorization|cookie|set-cookie|password|passwd|secret|token|api[_-]?key|credential|private[_-]?key)\b|\b[\w-]+(?:token|secret|password|api_key))["']?\s*[:=]\s*[^\r\n]*/gi, "[redacted]")
+    .replace(/\b[a-z][\w+.-]*:\/\/\S+|\bBearer\s+\S+|[\w+/=-]{32,}/gi, "[redacted]")
+    .trim();
+  if (clean.length <= limit) return clean;
+  const half = Math.floor(limit / 2);
+  return clean.slice(0,half) + " … " + clean.slice(-half);
+}
+
 function progressEvidence(step) {
-  const cmd = step.command || "";
-  const result = step.output || "";
-  const files = [...new Set(cmd.split("\n")[0].match(/[\w.-]+\.(?:[cm]?[jt]sx?|css|html|py|go|rs|swift|md|json|vue|sql)\b/gi))].slice(0, 4);
-  const diagnostics = result.match(/\b(?:[0-9]+ (?:passed|failed|skipped)|[A-Za-z]+Error|ENOENT|EACCES|ECONNREFUSED|ETIMEDOUT|EADDRINUSE|build (?:failed|succeeded))\b/gi);
+  // Retain basenames across languages and file types without copying command arguments.
+  const files = [...new Set(excerpt(step.command, 4000).match(/(?<![\p{L}\p{N}_.-])[\p{L}\p{N}_-][\p{L}\p{N}_.-]*\.[\p{L}][\p{L}\p{N}_-]*(?=$|[\s"'\x60,;)])/gu))].slice(0,8);
   return {
     tool: step.name, files, status: step.status,
-    purpose: step.description?.slice(0, 180),
-    signals: [...new Set(diagnostics)].slice(0, 5),
+    purpose: excerpt(step.description, 240),
+    result: step.status === "error" && step.finalOutput ? excerpt(step.output, 600) : undefined,
   };
 }
 
@@ -26,7 +36,8 @@ function taskProgress(chat, now) {
   return {
     at: now,
     context: {
-      request: request.text?.slice(0, 1200), phase, recent,
+      request: excerpt(request.text, 1600), phase, recent,
+      update: excerpt(reply.text, 800),
       previous: reply.progress?.text,
       newActivity: changes.length, newProblem,
     },

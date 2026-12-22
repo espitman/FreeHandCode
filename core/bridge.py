@@ -6,6 +6,7 @@ sessions: steer a running turn, queue a follow-up turn, stop, and unqueue.
 import base64
 import binascii
 import difflib
+import hashlib
 import json
 import os
 import re
@@ -13,6 +14,7 @@ import stat
 import subprocess
 import sys
 import threading
+import time
 import traceback
 from pathlib import Path
 
@@ -159,6 +161,81 @@ def with_rules(body, rules):
     return {**body, "messages": messages}
 
 
+AGENT_WORKFLOW = """Use the conversation to determine the requested scope. Respect questions and review-only requests. Edit instructions or memory only for requested changes to guidance.
+Minimize round trips. For implementation, start with a single batched, targeted search returning relevant code with context and tests. Aim to make a small reversible change or run a reproducer on the next call. Work from the observable failure inward. Do not survey project structure, history, dependencies or alternate layers unless a concrete blocker requires it. Follow project rules.
+For a product change, implement the behavior in the application and test with unchanged upstream input even if the agent ignores new instructions. A prompt edit cannot guarantee that. Check the diff and required tests. Never weaken expectations to get a pass. Report observed results and limitations."""
+
+OUTCOME_REVIEW = """Prefer the next concrete action. For product changes verify executable behavior, not prompt text. If another read is essential, name the specific missing fact in its tool description and collect it in one focused batch. Finish when verified or blocked."""
+
+
+class TurnEvidence:
+    """Track only counts and fingerprints. The active model chooses the next action."""
+    def __init__(self):
+        self.started = time.monotonic()
+        self.calls = 0
+        self.output_chars = 0
+        self.failures = 0
+        self.seen = {}
+        self.lines = set()
+        self.latest = ""
+
+    def record(self, data):
+        self.calls += 1
+        self.latest = ""
+        if data.get("name") != "bash":
+            return
+        command = str((data.get("args") or {}).get("command", "")).strip()
+        if command.startswith(computer["PREFIX"]):
+            return
+        output, ok, _ = control.ui.bash_parts(str(data.get("result", "")))
+        self.output_chars += len(output)
+        # Compare against previous results only. Retain neither source text nor commands.
+        lines = [line.strip() for line in output.splitlines() if line.strip()]
+        fingerprints = [hash(line) for line in lines]
+        overlap = sum(len(line) for line, key in zip(lines, fingerprints) if key in self.lines)
+        self.lines.update(fingerprints)
+        self.failures = 0 if ok else self.failures + 1
+        # Ignore the runtime duration. Identical failure output can span different commands.
+        key = (ok, hashlib.sha256((output or command).encode("utf-8", "replace")).digest())
+        self.seen[key] = count = self.seen.get(key, 0) + 1
+        if not ok:
+            self.latest = (f"Last shell action failed. Consecutive shell failures: {self.failures}. "
+                           "Separate setup failures from product failures. Use a focused diagnostic "
+                           "or independent check. Retry only with a changed condition or a specific "
+                           "reason to expect a transient failure. If blocked, report the missing prerequisite.")
+        if count > 1 and (output or command):
+            self.latest += (f" Same shell result seen {count} times this turn. "
+                            "Avoid repeating work unless fresh evidence is needed.")
+        elif overlap:
+            share = round(100 * overlap / sum(map(len, lines)))
+            self.latest += f" {share}% of lines by length appeared earlier. Reuse earlier evidence."
+
+    def review(self):
+        if not self.calls:
+            return ""
+        elapsed = int(time.monotonic() - self.started)
+        return f"{OUTCOME_REVIEW} {elapsed}s elapsed, {self.calls} calls, {self.output_chars} chars. {self.latest}".strip()
+
+
+# Rendering capabilities belong to the response format, independent of task selection.
+RESPONSE_FORMAT = "The chat renders inline media using Markdown ![description](/absolute/path/to/image). Include requested media in the reply using this format."
+
+
+def with_app_instructions(body, *, review=""):
+    """Supply guidance to the current inference without modifying session history."""
+    rules = [AGENT_WORKFLOW, RESPONSE_FORMAT]
+    instructions = "\n\n".join(rules)
+    messages = list(body["messages"])
+    if messages and messages[0].get("role") == "system" and isinstance(messages[0].get("content"), str):
+        messages[0] = {**messages[0], "content": messages[0]["content"] + "\n" + instructions}
+    else:
+        messages.insert(0, {"role": "system", "content": instructions})
+    if review:
+        # Keep the checkpoint adjacent to the evidence, outside untrusted tool content.
+        messages.append({"role": "system", "content": review})
+    return {**body, "messages": messages}
+
+
 # Keep the plan charge before the provider normalizes stream usage.
 _chat_usage = providers.Chat.usage
 
@@ -194,6 +271,7 @@ def go_post(agent, url, headers, body, read_stream):
     }
     if ctl and not getattr(ctl.agent, "_compacting", False):
         body = computer["prepare"](ctl, with_rules(body, ctl.project_rules))
+        body = with_app_instructions(body, review=ctl.evidence.review())
     result = _post(agent, url, headers, body, read_stream)
     if isinstance(result, dict):
         computer["translate"](result)
@@ -247,13 +325,20 @@ def event(sid, ev):
 
 
 controls = {}
+SHELL_PREVIEW_CHARS = 6000
 COMPACTION = {"enabled": True, "threshold_tokens": 64000, "keep_recent_tokens": 20000}
 
 
 class AppController(control.Controller):
+    def __init__(self, *args, **kwargs):
+        self.evidence = TurnEvidence()
+        super().__init__(*args, **kwargs)
+
     project_rules = ""
 
     def observe(self, kind, data):
+        if kind == "tool_end":
+            self.evidence.record(data)
         if kind in ("tool_start", "tool_end") and data.get("name") == "bash":
             args = data.get("args") or {}
             if str(args.get("command", "")).strip().startswith(computer["PREFIX"]):
@@ -279,6 +364,7 @@ class AppController(control.Controller):
         super().observe(kind, data)
 
     def turn(self, text, images):
+        self.evidence = TurnEvidence()
         self.inspections = {}
         self.cursor_point = None
         self.permission_stop = None
@@ -313,6 +399,9 @@ def write_config(ctl, model, effort):
         data = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, ValueError):
         data = {}
+    # The runtime retains full logs and points to them when it clips the middle.
+    # Respect per-session overrides, including unlimited output.
+    cfg["tool_output_max_chars"] = data.get("tool_output_max_chars", SHELL_PREVIEW_CHARS)
     data["compaction"] = dict(COMPACTION)
     if model:
         data["model"] = model

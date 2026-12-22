@@ -381,6 +381,13 @@ app.once("browser-window-created", (_, win) => {
       })()`),[true,true,true,true,true,true,true,true,true,true,true,true,true,true,true])
       assert.deepEqual(await run(`(async () => {
         const target=chats.find(c=>c.session);
+        target.awaitingTitle=true;
+        const initialTitle=target.title;
+        eventReceived({type:"title",session:"missing-session",title:"Wrong chat"});
+        if(target.title!==initialTitle) throw Error("Title routed to wrong session");
+        eventReceived({type:"title",session:target.session,title:"آزمایش عنوان گفتگو"});
+        if(target.title!=="آزمایش عنوان گفتگو" || target.awaitingTitle) throw Error("Missing session title");
+        target.awaitingTitle=true;
         const threadFor=()=>[...document.querySelectorAll('.project-group .thread')]
           .find(r=>r.textContent.includes(target.title));
         const menu=()=>document.getElementById('chat-menu');
@@ -404,6 +411,7 @@ app.once("browser-window-created", (_, win) => {
         const input2=document.querySelector('.thread-rename');
         input2.value='Renamed chat';
         input2.dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',bubbles:true}));
+        eventReceived({type:"title",session:target.session,title:"Late title"});
         const renamed=target.title==='Renamed chat' &&
           !document.querySelector('.thread-rename') &&
           threadFor()?.textContent.includes('Renamed chat');
@@ -773,6 +781,81 @@ app.once("browser-window-created", (_, win) => {
         area.scrollTo=realScrollTo;
         filler.remove();area.scrollTop=area.scrollHeight;updateScrollBottom();
         return [hasImg,shown,gap<=48,btn.hidden];
+      })()`),[true,true,true,true]);
+      assert.deepEqual(await run(`(() => {
+        const area=document.getElementById('messages');
+        const before=current.messages.length;
+        current.messages.push({role:'assistant',text:Array(400).fill('long message line').join('\\n')});
+        messages(true);
+        area.scrollTop=500;
+        const keep=area.scrollTop;
+        messages(false);
+        const after=area.scrollTop;
+        current.messages.length=before;messages(true);
+        return [keep>0,Math.abs(after-keep)<=2];
+      })()`),[true,true]);
+      assert.deepEqual(await run(`(() => {
+        const area=document.getElementById('messages');
+        const before=current.messages.length;
+        current.messages.push({role:'user',text:'anchor start'},{role:'assistant',text:Array(200).fill('anchored line').join('\\n')},{role:'assistant',text:Array(200).fill('later line').join('\\n')});
+        messages(true);
+        area.scrollTop=700;
+        const areaRect=area.getBoundingClientRect();
+        const visible=[...area.children].find(el=>el.getBoundingClientRect().bottom>areaRect.top+50);
+        const index=visible.dataset.msg;
+        const beforeTop=visible.getBoundingClientRect().top-areaRect.top;
+        current.messages[before].text+='\\n'+Array(20).fill('added above').join('\\n');
+        messages(false);
+        const after=area.querySelector('.message[data-msg="'+index+'"]');
+        const afterTop=after.getBoundingClientRect().top-area.getBoundingClientRect().top;
+        current.messages.length=before;
+        messages(true);
+        return [Math.abs(beforeTop-afterTop)<=2];
+      })()`),[true]);
+      assert.deepEqual(await run(`(async () => {
+        const area=document.getElementById('messages');
+        const wait=(ms)=>new Promise(r=>setTimeout(r,ms));
+        const before=current.messages.length;
+        const icon=${JSON.stringify(path.join(__dirname, "..", "assets", "icon.png"))};
+        current.messages.push({role:'assistant',text:'![icon]('+icon+')'});
+        messages(true);
+        for(let i=0;i<50;i++){
+          const img=area.querySelector('.markdown-image');
+          if(img&&img.src&&img.naturalWidth&&img.style.aspectRatio) break;
+          await wait(50);
+        }
+        const first=area.querySelector('.markdown-image');
+        const h1=first?first.getBoundingClientRect().height:0;
+        messages(false);
+        const second=area.querySelector('.markdown-image');
+        const h2=second?second.getBoundingClientRect().height:0;
+        const reserved=!!second&&second.style.aspectRatio!==''&&second.style.width!=='';
+        const same=!!first&&first===second;
+        await wait(150);
+        const h3=second?second.getBoundingClientRect().height:0;
+        current.messages.length=before;
+        messages(true);
+        return [h1>0,reserved,Math.abs(h1-h2)<=1,Math.abs(h1-h3)<=1,same];
+      })()`),[true,true,true,true,true]);
+      assert.deepEqual(await run(`(() => {
+        const area=document.getElementById('messages');
+        const before=current.messages.length;
+        current.messages.push({role:'user',text:'stable user'},{role:'assistant',text:'stable reply'},{role:'assistant',text:''});
+        messages(true);
+        const userNode=area.querySelector('.message[data-msg="'+before+'"]');
+        const replyNode=area.querySelector('.message[data-msg="'+(before+1)+'"]');
+        const liveNode=area.querySelector('.message[data-msg="'+(before+2)+'"]');
+        current.messages[before+2].text='streaming update';
+        messages(false);
+        const nextUser=area.querySelector('.message[data-msg="'+before+'"]');
+        const nextReply=area.querySelector('.message[data-msg="'+(before+1)+'"]');
+        const nextLive=area.querySelector('.message[data-msg="'+(before+2)+'"]');
+        const kept=nextUser===userNode && nextReply===replyNode && nextLive!==liveNode;
+        const updated=nextLive.querySelector('.body').textContent==='streaming update';
+        const count=area.children.length===before+3;
+        current.messages.length=before;
+        messages(true);
+        return [kept,updated,count,area.children.length===before];
       })()`),[true,true,true,true]);
       assert.deepEqual(await run(`(() => {
         const fa='Checkpoint و Rewind هر نوبت — برگشتن به قبل از یک پیام، هم در چت و هم برگرداندن تغییرات فایل‌ها. این رو توضیح بده';

@@ -9,7 +9,7 @@ async function test(){
   const calls = [];
   const score = async (state,questions) => {
     calls.push({state, keys:Object.keys(questions)});
-    return Object.fromEntries(Object.keys(questions).map(k=>[k,{noul:({m0:.1,m1:.9,e0:.2,e1:.5,e2:.8})[k]}]));
+    return Object.fromEntries(Object.keys(questions).map(k=>[k,{noul:({m0:.1,m1:.9,e0:.5,e1:.2,e2:.8})[k]}]));
   };
   const pick = (opts, predict=score) => route(models,{model:"auto",effort:"auto",...opts},new AbortController().signal,predict);
   assert.deepEqual(await pick({model:"a",effort:"high"}),{model:"a",effort:"high",fallback:false});
@@ -23,8 +23,29 @@ async function test(){
   assert.equal((await pick({images:[{}]})).model,"b");
   assert.equal((await pick({effort:"low"})).model,"a");
   for (const fail of [async()=>{throw Error("offline")},async()=>({m0:{noul:2}})]) {
-    assert.deepEqual(await pick({},fail),{model:"a",effort:"low",fallback:true});
+    const result = await pick({},fail);
+    assert(result.fallback);
+    assert(models.find(m=>m.id===result.model && !m.training).efforts.includes(result.effort));
   }
+  const tied = async (state,q) => Object.fromEntries(Object.keys(q).map(k=>[k,{noul:0.5}]));
+  const input = {model:"auto",effort:"auto",prompt:"Build a project"};
+  const reverse = models.toReversed().map(m=>({...m,efforts:m.efforts.toReversed()}));
+  const run = (catalog,predict) => route(catalog,input,new AbortController().signal,predict);
+  const tie = await run(models,tied);
+  assert(tie.fallback);
+  assert.deepEqual(await run(reverse,tied),tie);
+  const kinds = [];
+  const choose = async (state,q) => {
+    if (!state.tied) return tied(state,q);
+    kinds.push(state.kind);
+    const winner = state.kind === "model" ? "b" : "max";
+    if (state.kind === "effort") assert.equal(state.selectedModel,"b");
+    return Object.fromEntries(state.tied.map((id,i)=>["t"+i,{noul:id===winner ? .9 : .2}]));
+  };
+  for (const list of [models,reverse]) {
+    assert.deepEqual(await run(list,choose),{model:"b",effort:"max",fallback:false});
+  }
+  assert.deepEqual(kinds,["model","effort","model","effort"]);
   await assert.rejects(route(models,{model:"auto"},AbortSignal.abort(),score));
   await assert.rejects(pick({effort:"unsupported"}));
 }

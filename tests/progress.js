@@ -20,9 +20,15 @@ reply.steps.push({kind:"compaction",status:"running"});
 const evidence = check(300000).context;
 assert.equal(evidence.phase, "compaction");
 assert.equal(evidence.previous, reply.progress.text);
-assert.deepEqual(evidence.recent.at(-1).signals, ["EACCES"]);
+assert.equal(evidence.recent.at(-1).result, undefined);
 assert.deepEqual(evidence.recent.at(-1).files, ["preferences.js"]);
 assert.doesNotMatch(JSON.stringify(evidence), /private-content/);
+reply.steps.push({kind:"tool",status:"error",command:"dotnet test MyApp.csproj",finalOutput:true,
+  output:"خطای اتصال به دیتابیس\nAPI_KEY=private-content\nAuthorization: Bearer private-token"});
+const failure = check(300000).context.recent.at(-1);
+assert.deepEqual(failure.files,["MyApp.csproj"]);
+assert.match(failure.result,/خطای اتصال به دیتابیس/);
+assert.doesNotMatch(failure.result,/private-content|private-token/);
 reply.steps.splice(2);
 user.text="Run tests";
 assert.equal(check(300000).context.request,"Run tests");

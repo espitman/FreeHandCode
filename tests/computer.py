@@ -26,11 +26,15 @@ with tempfile.TemporaryDirectory() as folder:
     with patch("subprocess.run",return_value=SimpleNamespace(stdout='{"items":[]}')) as run:
         assert json.loads(ctl.agent.tool_bash(args,1)) == {"items":[]}
         assert json.loads(run.call_args.kwargs["input"])["path"] == "/Applications/Test.app"
+        assert len(adapter["prepare"](ctl,body)["tools"]) == 2
+        assert ctl.agent.tool_bash({"command":"npm test"},1) == "shell"
+        assert json.loads(ctl.agent.tool_bash(args,1)) == {"items":[]}
+        assert "error" in json.loads(ctl.agent.tool_bash({"command":"computer_use []"},1))
+        assert ctl.agent.tool_bash({"command":"npm test"},1) == "shell"
         cfg.write_text("{}")
         assert "Auto" in ctl.agent.tool_bash(args,1)
-        assert run.call_count == 1
+        assert run.call_count == 2
     assert "Blocked" in ctl.agent.tool_bash({"command":"pwd"},1)
-    ctl.ui_only = False
     ctl.permission_stop = None
     assert ctl.agent.tool_bash({"command":"pwd"},1) == "shell"
     cfg.write_text(json.dumps({"path":"/Applications/Test.app","screen":True,"vision":["test"]}))
@@ -93,7 +97,6 @@ with tempfile.TemporaryDirectory() as folder:
     assert history["messages"][0]["tool_calls"][0]["function"]["name"] == "bash"
     assert "error" in json.loads(ctl.agent.tool_bash({"command":"computer_use []"},1))
 
-    ctl.ui_only = False
     shell = {"type":"function","function":{"name":"bash","parameters":{"properties":{"command":{"type":"string"}}}}}
     for prompt in ("روی دکمه کلیک نکن", "Open Finder and select the file", "Abre la calculadora", "try again"):
         request = dict(body, tools=[shell], messages=[{"role":"user","content":prompt}])

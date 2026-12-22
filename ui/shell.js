@@ -1783,21 +1783,71 @@ function formatAttachmentSize(size) {
 function attachmentSrc(a) {
   return a.src || `data:${a.type || "image/png"};base64,${a.data || ""}`;
 }
+const markdownImages = new Map();
+const markdownImageLoads = new Map();
+const IMAGE_CACHE_LIMIT = 64;
+function applyMarkdownImageSize(img, width, height) {
+  if (!width || !height) return;
+  img.style.width = `min(${width}px, 50%, calc(68vh * ${width} / ${height}))`;
+  img.style.height = "auto";
+  img.style.aspectRatio = `${width} / ${height}`;
+}
+function markdownImageSize(img, info) {
+  const width = img.naturalWidth, height = img.naturalHeight;
+  if (!width || !height) return;
+  info.width = width;
+  info.height = height;
+  if (img.isConnected) applyMarkdownImageSize(img, width, height);
+}
 function imageNode(alt, src) {
   const img = document.createElement("img");
   img.className = "markdown-image";
   img.alt = alt || "";
   img.loading = "lazy";
   const spec = src.trim().replace(/^<|>$/g, "");
+  const key = (current?.cwd || "") + "\0" + spec;
   img.onclick = () => {
     if (img.src) openImagePreview(img.src, img.alt);
   };
-  api.readImage(spec, current?.cwd || "")
+  const cached = markdownImages.get(key);
+  if (cached) {
+    markdownImages.delete(key);
+    markdownImages.set(key, cached);
+    applyMarkdownImageSize(img, cached.width, cached.height);
+    if (!cached.width || !cached.height) {
+      img.addEventListener("load", () => markdownImageSize(img, cached), { once: true });
+      img.src = cached.url;
+      if (img.complete && img.naturalWidth) markdownImageSize(img, cached);
+    } else {
+      img.src = cached.url;
+    }
+    return img;
+  }
+  let pending = markdownImageLoads.get(key);
+  if (!pending) {
+    pending = api.readImage(spec, current?.cwd || "");
+    markdownImageLoads.set(key, pending);
+  }
+  pending
     .then((url) => {
-      if (url) img.src = url;
-      else img.classList.add("missing");
+      markdownImageLoads.delete(key);
+      if (!url) {
+        img.classList.add("missing");
+        return;
+      }
+      const info = { url, width: 0, height: 0 };
+      markdownImages.set(key, info);
+      if (markdownImages.size > IMAGE_CACHE_LIMIT)
+        markdownImages.delete(markdownImages.keys().next().value);
+      if (!img.isConnected) return;
+      img.addEventListener("load", () => markdownImageSize(img, info), { once: true });
+      img.src = url;
+      if (img.complete && img.naturalWidth) markdownImageSize(img, info);
     })
-    .catch(() => img.classList.add("missing"));
+    .catch(() => {
+      markdownImageLoads.delete(key);
+      img.classList.add("missing");
+    });
   return img;
 }
 function openImagePreview(src, alt) {
@@ -1815,6 +1865,12 @@ function openImagePreview(src, alt) {
   document.body.append(overlay);
   overlay.showModal();
 }
+const attachmentSizes = new WeakMap();
+function fitAttachmentSize(img, size) {
+  if (!size) return;
+  img.style.width = size.width + "px";
+  img.style.height = size.height + "px";
+}
 function attachmentNode(a) {
   const kind = attachmentKind(a);
   if (kind === "image") {
@@ -1822,6 +1878,23 @@ function attachmentNode(a) {
     img.src = attachmentSrc(a);
     img.alt = a.name || "Image";
     img.title = a.name || "Image";
+    fitAttachmentSize(img, attachmentSizes.get(a));
+    img.addEventListener(
+      "load",
+      () => {
+        let size = attachmentSizes.get(a);
+        if (!size) {
+          const scale = Math.min(1, 180 / Math.max(img.naturalWidth, img.naturalHeight));
+          size = {
+            width: Math.max(1, Math.round(img.naturalWidth * scale)),
+            height: Math.max(1, Math.round(img.naturalHeight * scale)),
+          };
+          attachmentSizes.set(a, size);
+        }
+        fitAttachmentSize(img, size);
+      },
+      { once: true },
+    );
     img.onclick = () => {
       if (img.src) openImagePreview(img.src, img.alt);
     };
@@ -2849,183 +2922,311 @@ function syncBoxDir() {
 box.addEventListener("input", syncBoxDir);
 syncBoxDir();
 setInterval(updateTaskProgress,1000);
-function messages(force) {
-  const area = $("messages");
-  const near = area.scrollHeight - area.scrollTop - area.clientHeight < 70;
-  area.replaceChildren();
-  for (const [index, m] of (current?.messages || []).entries()) {
-    const el = document.createElement("div");
-    el.className = "message " + m.role;
-    el.dir = m.role === "user" && m.text ? textDirection(m.text) : "auto";
-    el.dataset.msg = index;
-    if (m.role === "user") {
-      const bubble = document.createElement("div");
-      bubble.className = "user-bubble";
-      if (m.images?.length) {
-        const pics = document.createElement("div");
-        pics.className = "message-images";
-        for (const a of m.images) pics.append(attachmentNode(a));
-        bubble.append(pics);
+const messageViews = new WeakMap();
+const attachmentIds = new WeakMap();
+let attachmentSequence = 0;
+function attachmentId(a) {
+  if (!a || typeof a !== "object") return 0;
+  let id = attachmentIds.get(a);
+  if (!id) attachmentIds.set(a, (id = ++attachmentSequence));
+  return id;
+}
+function messageSignature(m, index, list) {
+  if (!m) return "";
+  if (m.role === "user") {
+    const at = m.at || list[index + 1]?.at || "";
+    return JSON.stringify([
+      "user",
+      index,
+      m.text || "",
+      m.queued ? 1 : 0,
+      m.bookmarked ? 1 : 0,
+      editingIndex === index,
+      at,
+      (m.images || []).map((a) =>
+        a
+          ? [
+              attachmentId(a),
+              a.name || "",
+              a.type || "",
+              a.path || "",
+              a.data ? a.data.length : 0,
+              a.src ? a.src.length : 0,
+            ]
+          : 0,
+      ),
+    ]);
+  }
+  const ui = uiFor(m);
+  const showProgress =
+    progressEnabled &&
+    m.progress &&
+    running === current &&
+    m === list.at(-1) &&
+    !m.at;
+  return JSON.stringify([
+    "assistant",
+    index,
+    m.text || "",
+    m.at || 0,
+    m.model || "",
+    m.effort || "",
+    m.bookmarked ? 1 : 0,
+    m.taskUsage || 0,
+    showProgress ? m.progress.text || "" : "",
+    (m.steps || []).map((step) => [
+      step.name || "",
+      step.kind || "",
+      step.status || "",
+      step.label || "",
+      step.command || "",
+      step.output || "",
+      step.result || "",
+      step.at || 0,
+      step.endedAt || 0,
+      step.retryAt || 0,
+    ]),
+    ui.stepsOpen,
+    ui.openStep,
+    ui.olderOpen,
+  ]);
+}
+function syncMessageNodes(area, nodes) {
+  let cursor = area.firstElementChild;
+  for (const node of nodes) {
+    if (cursor === node) {
+      cursor = cursor.nextElementSibling;
+      continue;
+    }
+    area.insertBefore(node, cursor);
+  }
+  while (cursor) {
+    const next = cursor.nextElementSibling;
+    cursor.remove();
+    cursor = next;
+  }
+}
+function renderMessage(m, index, list) {
+  const el = document.createElement("div");
+  el.className = "message " + m.role;
+  el.dir = m.role === "user" && m.text ? textDirection(m.text) : "auto";
+  el.dataset.msg = index;
+  if (m.role === "user") {
+    const bubble = document.createElement("div");
+    bubble.className = "user-bubble";
+    if (m.images?.length) {
+      const pics = document.createElement("div");
+      pics.className = "message-images";
+      for (const a of m.images) pics.append(attachmentNode(a));
+      bubble.append(pics);
+    }
+    if (m.text) bubble.append(document.createTextNode(m.text));
+    el.append(bubble);
+    if (editingIndex === index) {
+      const editor = document.createElement("div");
+      editor.className = "edit-box";
+      const input = document.createElement("textarea");
+      input.className = "edit-input";
+      input.dir = textDirection(m.text);
+      input.value = m.text || "";
+      input.addEventListener("input", () => {
+        input.dir = textDirection(input.value);
+      });
+      input.setAttribute("aria-label", "Edit message");
+      const actions = document.createElement("div");
+      actions.className = "edit-actions";
+      const cancel = document.createElement("button");
+      cancel.type = "button";
+      cancel.textContent = "Cancel";
+      cancel.onclick = () => {
+        editingIndex = -1;
+        messages();
+      };
+      const save = document.createElement("button");
+      save.type = "button";
+      save.className = "save";
+      save.textContent = "Save & send";
+      save.onclick = () => commitEdit(index, input.value, m);
+      actions.append(cancel, save);
+      editor.append(input, actions);
+      el.append(editor);
+      requestAnimationFrame(() => {
+        input.focus();
+        input.setSelectionRange(input.value.length, input.value.length);
+      });
+    } else {
+      const meta = document.createElement("div");
+      meta.className = "meta";
+      meta.dir = "ltr";
+      const at = m.at || list[index + 1]?.at;
+      if (at) {
+        const time = document.createElement("time");
+        time.dateTime = new Date(at).toISOString();
+        time.textContent = formatTime(at);
+        time.title = new Date(at).toLocaleString();
+        meta.append(time);
       }
-      if (m.text) bubble.append(document.createTextNode(m.text));
-      el.append(bubble);
-      if (editingIndex === index) {
-        const editor = document.createElement("div");
-        editor.className = "edit-box";
-        const input = document.createElement("textarea");
-        input.className = "edit-input";
-        input.dir = textDirection(m.text);
-        input.value = m.text || "";
-        input.addEventListener("input", () => {
-          input.dir = textDirection(input.value);
-        });
-        input.setAttribute("aria-label", "Edit message");
-        const actions = document.createElement("div");
-        actions.className = "edit-actions";
-        const cancel = document.createElement("button");
-        cancel.type = "button";
-        cancel.textContent = "Cancel";
-        cancel.onclick = () => {
-          editingIndex = -1;
+      const copy = document.createElement("button");
+      copy.className = "copy";
+      copy.type = "button";
+      copy.title = "Copy message";
+      copy.setAttribute("aria-label", "Copy message");
+      copy.append(icon("copy"));
+      copy.onclick = () => {
+        navigator.clipboard
+          .writeText(m.text || "")
+          .then(() => status("Copied message"))
+          .catch((e) => status(e.message));
+      };
+      meta.append(copy, bookmarkButton(m));
+      if (!m.queued) {
+        const edit = document.createElement("button");
+        edit.className = "edit";
+        edit.type = "button";
+        edit.title = "Edit from here";
+        edit.setAttribute("aria-label", "Edit from here");
+        edit.append(icon("square-pen"));
+        edit.onclick = () => {
+          editingIndex = index;
           messages();
         };
-        const save = document.createElement("button");
-        save.type = "button";
-        save.className = "save";
-        save.textContent = "Save & send";
-        save.onclick = () => commitEdit(index, input.value, m);
-        actions.append(cancel, save);
-        editor.append(input, actions);
-        el.append(editor);
-        requestAnimationFrame(() => {
-          input.focus();
-          input.setSelectionRange(input.value.length, input.value.length);
-        });
-      } else {
-        const meta = document.createElement("div");
-        meta.className = "meta";
-        meta.dir = "ltr";
-        const at = m.at || current.messages[index + 1]?.at;
-        if (at) {
-          const time = document.createElement("time");
-          time.dateTime = new Date(at).toISOString();
-          time.textContent = formatTime(at);
-          time.title = new Date(at).toLocaleString();
-          meta.append(time);
+        meta.append(edit);
+        const rewind = document.createElement("button");
+        rewind.className = "rewind";
+        rewind.type = "button";
+        rewind.title = "Rewind chat to here (files are not changed)";
+        rewind.setAttribute("aria-label", "Rewind chat to here");
+        rewind.append(icon("undo-2"));
+        rewind.onclick = () => rewindTo(index);
+        meta.append(rewind);
+      }
+      el.append(meta);
+    }
+  } else {
+    const body = document.createElement("div");
+    body.className = "body";
+    for (const part of m.text.split(
+      /(`{3}[\s\S]*?`{3}|`[^`\n]+`|\*\*[^*]+\*\*|!\[[^\]]*\]\([^)]+\))/g,
+    )) {
+      if (part.startsWith("![") && part.endsWith(")")) {
+        const image = /^!\[([^\]]*)\]\(([^)\s]+)(?:\s+"[^"]*")?\)$/.exec(part);
+        if (image) {
+          body.append(imageNode(image[1], image[2]));
+          continue;
         }
-        const copy = document.createElement("button");
-        copy.className = "copy";
-        copy.type = "button";
-        copy.title = "Copy message";
-        copy.setAttribute("aria-label", "Copy message");
-        copy.append(icon("copy"));
-        copy.onclick = () => {
-          navigator.clipboard
-            .writeText(m.text || "")
-            .then(() => status("Copied message"))
-            .catch((e) => status(e.message));
+      }
+      const n = part.startsWith("```")
+        ? 3
+        : part.startsWith("**")
+          ? 2
+          : part.startsWith("`")
+            ? 1
+            : 0;
+      if (n && part.length >= 2 * n && part.endsWith(part.slice(0, n))) {
+        const child = document.createElement(
+          ["", "code", "strong", "pre"][n],
+        );
+        child.textContent = part.slice(n, -n);
+        body.append(child);
+      } else body.append(part);
+    }
+    el.append(body);
+    if (m.steps?.length) el.append(renderSteps(m));
+    if (progressEnabled && m.progress && running === current && m === list.at(-1) && !m.at) {
+      const note = document.createElement("div");
+      note.className = "progress-note";
+      note.setAttribute("role", "status");
+      note.dir = "auto";
+      note.textContent = m.progress.text;
+      el.append(note);
+    }
+    if (m.text || m.at) {
+      const meta = document.createElement("div");
+      meta.className = "meta";
+      meta.dir = "ltr";
+      const copy = document.createElement("button");
+      copy.className = "copy";
+      copy.title = "Copy response";
+      copy.setAttribute("aria-label", "Copy response");
+      copy.append(icon("copy"));
+      copy.onclick = () => {
+        navigator.clipboard
+          .writeText(m.text)
+          .then(() => status("Copied response"))
+          .catch((e) => status(e.message));
+      };
+      meta.append(copy, bookmarkButton(m));
+      if (m.at) {
+        const time = document.createElement("time");
+        time.dateTime = new Date(m.at).toISOString();
+        time.textContent = formatTime(m.at);
+        time.title = new Date(m.at).toLocaleString();
+        meta.append(time);
+        if (m.taskUsage) meta.append(taskUsageNote(m.taskUsage));
+      }
+      if (m.model) {
+        const model = document.createElement("span");
+        model.className = "task-model";
+        model.dir = "ltr";
+        const effort = m.effort ? effortLabels[m.effort] || m.effort : "";
+        model.textContent = [m.model, effort].filter(Boolean).join(" · ");
+        model.title = "Model: " + m.model + (effort ? " · Effort: " + effort : "");
+        meta.append(model);
+      }
+      el.append(meta);
+    }
+  }
+  return el;
+}
+function messages(force) {
+  const area = $("messages");
+  const previousTop = area.scrollTop;
+  const near = area.scrollHeight - area.scrollTop - area.clientHeight < 70;
+  const list = current?.messages || [];
+  let anchor = null;
+  if (!force && !near) {
+    const areaTop = area.getBoundingClientRect().top;
+    for (const el of area.children) {
+      const rect = el.getBoundingClientRect();
+      if (rect.bottom > areaTop) {
+        anchor = {
+          index: el.dataset.msg,
+          offset: rect.top - areaTop + previousTop,
         };
-        meta.append(copy, bookmarkButton(m));
-        if (!m.queued) {
-          const edit = document.createElement("button");
-          edit.className = "edit";
-          edit.type = "button";
-          edit.title = "Edit from here";
-          edit.setAttribute("aria-label", "Edit from here");
-          edit.append(icon("square-pen"));
-          edit.onclick = () => {
-            editingIndex = index;
-            messages();
-          };
-          meta.append(edit);
-          const rewind = document.createElement("button");
-          rewind.className = "rewind";
-          rewind.type = "button";
-          rewind.title = "Rewind chat to here (files are not changed)";
-          rewind.setAttribute("aria-label", "Rewind chat to here");
-          rewind.append(icon("undo-2"));
-          rewind.onclick = () => rewindTo(index);
-          meta.append(rewind);
-        }
-        el.append(meta);
-      }
-    } else {
-      const body = document.createElement("div");
-      body.className = "body";
-      for (const part of m.text.split(
-        /(`{3}[\s\S]*?`{3}|`[^`\n]+`|\*\*[^*]+\*\*|!\[[^\]]*\]\([^)]+\))/g,
-      )) {
-        if (part.startsWith("![") && part.endsWith(")")) {
-          const image = /^!\[([^\]]*)\]\(([^)\s]+)(?:\s+"[^"]*")?\)$/.exec(part);
-          if (image) {
-            body.append(imageNode(image[1], image[2]));
-            continue;
-          }
-        }
-        const n = part.startsWith("```")
-          ? 3
-          : part.startsWith("**")
-            ? 2
-            : part.startsWith("`")
-              ? 1
-              : 0;
-        if (n && part.length >= 2 * n && part.endsWith(part.slice(0, n))) {
-          const child = document.createElement(
-            ["", "code", "strong", "pre"][n],
-          );
-          child.textContent = part.slice(n, -n);
-          body.append(child);
-        } else body.append(part);
-      }
-      el.append(body);
-      if (m.steps?.length) el.append(renderSteps(m));
-      if (progressEnabled && m.progress && running===current && m===current.messages.at(-1) && !m.at) {
-        const note=document.createElement("div");
-        note.className="progress-note";
-        note.setAttribute("role","status");
-        note.dir="auto";
-        note.textContent=m.progress.text;
-        el.append(note);
-      }
-      if (m.text || m.at) {
-        const meta = document.createElement("div");
-        meta.className = "meta";
-        meta.dir = "ltr";
-        const copy = document.createElement("button");
-        copy.className = "copy";
-        copy.title = "Copy response";
-        copy.setAttribute("aria-label", "Copy response");
-        copy.append(icon("copy"));
-        copy.onclick = () => {
-          navigator.clipboard
-            .writeText(m.text)
-            .then(() => status("Copied response"))
-            .catch((e) => status(e.message));
-        };
-        meta.append(copy, bookmarkButton(m));
-        if (m.at) {
-          const time = document.createElement("time");
-          time.dateTime = new Date(m.at).toISOString();
-          time.textContent = formatTime(m.at);
-          time.title = new Date(m.at).toLocaleString();
-          meta.append(time);
-          if (m.taskUsage) meta.append(taskUsageNote(m.taskUsage));
-        }
-        if (m.model) {
-          const model = document.createElement("span");
-          model.className = "task-model";
-          model.dir = "ltr";
-          const effort = m.effort ? effortLabels[m.effort] || m.effort : "";
-          model.textContent = [m.model, effort].filter(Boolean).join(" · ");
-          model.title = "Model: " + m.model + (effort ? " · Effort: " + effort : "");
-          meta.append(model);
-        }
-        el.append(meta);
+        break;
       }
     }
-    area.append(el);
   }
+  const nodes = [];
+  for (const [index, m] of list.entries()) {
+    const sig = messageSignature(m, index, list);
+    const view = messageViews.get(m);
+    let el;
+    if (view && view.sig === sig && view.index === index) {
+      el = view.el;
+    } else {
+      el = renderMessage(m, index, list);
+      messageViews.set(m, { sig, el, index });
+    }
+    nodes.push(el);
+  }
+  syncMessageNodes(area, nodes);
   if (force || near) area.scrollTop = area.scrollHeight;
+  else {
+    let top = previousTop;
+    if (anchor) {
+      const el = area.querySelector('.message[data-msg="' + anchor.index + '"]');
+      if (el) {
+        const areaTop = area.getBoundingClientRect().top;
+        const offset = el.getBoundingClientRect().top - areaTop + area.scrollTop;
+        top += offset - anchor.offset;
+      }
+    }
+    area.scrollTop = Math.max(
+      0,
+      Math.min(top, Math.max(0, area.scrollHeight - area.clientHeight)),
+    );
+  }
   updateScrollBottom();
   requestAnimationFrame(updateTimelineActive);
 }
