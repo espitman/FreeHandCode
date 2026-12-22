@@ -2897,9 +2897,13 @@ async function updateTaskProgress(now = Date.now()) {
   }
 }
 function textDirection(text) {
-  const rtl = (String(text || "").match(/[\u0590-\u08ff\uFB1D-\uFDFF\uFE70-\uFEFF]/g) || [])
-    .filter((ch) => /\p{L}/u.test(ch)).length;
-  const ltr = (String(text || "").match(/[A-Za-z\u00C0-\u024F\u0370-\u058F]/g) || []).length;
+  const words = String(text || "").match(/[\p{L}\p{M}\u200c]+/gu) || [];
+  let rtl = 0;
+  let ltr = 0;
+  for (const word of words) {
+    if (/[\u0590-\u08ff\uFB1D-\uFDFF\uFE70-\uFEFF]/u.test(word)) rtl++;
+    else if (/[A-Za-z\u00C0-\u024F\u0370-\u058F]/u.test(word)) ltr++;
+  }
   return rtl > ltr ? "rtl" : ltr > rtl ? "ltr" : "auto";
 }
 function syncBoxDir() {

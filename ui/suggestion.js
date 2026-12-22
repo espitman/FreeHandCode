@@ -2,15 +2,27 @@
 function createSuggestion(input, badge, request, cancel, eligible, direction) {
   const placeholder = input.placeholder;
   let active;
-  function clear() {
-    const old = active;
-    active = null;
-    if (old?.pending) cancel();
-    if (!old?.text) return;
+  function hide() {
     input.placeholder = placeholder;
     input.dir = direction(input.value);
     badge.hidden = true;
     input.classList.remove("has-suggestion");
+  }
+  function show(text) {
+    input.placeholder = text;
+    input.dir = direction(text);
+    input.classList.add("has-suggestion");
+    badge.hidden = false;
+  }
+  function sync() {
+    if (active?.text && !input.value) show(active.text);
+    else hide();
+  }
+  function clear() {
+    const old = active;
+    active = null;
+    if (old?.pending) cancel();
+    hide();
   }
   function stage(chat, reply, saved) {
     clear();
@@ -34,10 +46,7 @@ function createSuggestion(input, badge, request, cancel, eligible, direction) {
       });
       if (!valid() || !text) return;
       item.text = text;
-      input.placeholder = text;
-      input.dir = direction(text);
-      input.classList.add("has-suggestion");
-      badge.hidden = false;
+      sync();
     } catch {
       // Suggestions are optional. A failed request must not affect the completed turn.
     } finally {
@@ -45,15 +54,15 @@ function createSuggestion(input, badge, request, cancel, eligible, direction) {
       if (active === item && !item.text) clear();
     }
   }
-  input.addEventListener("input", clear);
-  input.addEventListener("compositionstart", clear);
+  input.addEventListener("input", sync);
+  input.addEventListener("compositionstart", hide);
   input.addEventListener("keydown", e => {
     if (!active || e.isComposing || e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
     if (e.key === "Escape") {
       clear();
       return;
     }
-    if (e.key !== "Tab" || !active.text) return;
+    if (e.key !== "Tab" || !active.text || input.value) return;
     if (!eligible(active.chat, active.reply)) return clear();
     e.preventDefault();
     const text = active.text;
