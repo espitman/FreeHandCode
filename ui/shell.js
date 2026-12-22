@@ -140,6 +140,12 @@ api
     resumeQueuedChats();
   });
 const DRAFTS_KEY = "chat-drafts";
+const PROJECT_SECTIONS_KEY = "project-sections";
+let projectSections = [
+  { id: "projects", name: "Projects", projects: [], collapsed: false },
+];
+let draggedProject = null;
+let sectionDialogAction = null;
 const drafts = new Map(),
   historyStack = [],
   closed = new Set();
@@ -169,6 +175,7 @@ function renderStatusModel() {
     .join(" · ");
   el.hidden = !model;
 }
+loadProjectSections();
 let saveTimer = null;
 function save() {
   if (saveTimer) {
@@ -511,8 +518,216 @@ function row(title, img, fn, active = false, parent = $("projects")) {
   parent.append(b);
   return b;
 }
+
+function loadProjectSections() {
+  try {
+    const raw = JSON.parse(localStorage.getItem(PROJECT_SECTIONS_KEY) || "null");
+    if (!raw || !Array.isArray(raw.sections)) return;
+    const seenIds = new Set();
+    const seenPaths = new Set();
+    const sections = [];
+    for (const item of raw.sections) {
+      if (!item || typeof item !== "object") continue;
+      const id = typeof item.id === "string" && /^[A-Za-z0-9_-]{1,80}$/.test(item.id) ? item.id : "";
+      if (!id || seenIds.has(id)) continue;
+      seenIds.add(id);
+      const name = (typeof item.name === "string" ? item.name.trim() : "").slice(0, 60) || "Section";
+      const projects = [];
+      for (const path of Array.isArray(item.projects) ? item.projects : []) {
+        if (typeof path === "string" && path && !seenPaths.has(path)) {
+          seenPaths.add(path);
+          projects.push(path);
+        }
+      }
+      sections.push({ id, name, projects, collapsed: !!item.collapsed });
+    }
+    if (!sections.some((sec) => sec.id === "projects"))
+      sections.unshift({ id: "projects", name: "Projects", projects: [], collapsed: false });
+    projectSections = sections;
+  } catch {}
+}
+function saveProjectSections() {
+  try {
+    localStorage.setItem(
+      PROJECT_SECTIONS_KEY,
+      JSON.stringify({ sections: projectSections }),
+    );
+  } catch {}
+}
+function newProjectSectionId() {
+  return (
+    "sec-" +
+    (globalThis.crypto?.randomUUID?.() ||
+      Date.now().toString(36) + Math.random().toString(36).slice(2, 10))
+  );
+}
+function reconcileProjectSections(paths) {
+  const known = new Set(paths);
+  const seen = new Set();
+  let changed = false;
+  for (const section of projectSections) {
+    const next = [];
+    for (const path of section.projects) {
+      if (known.has(path) && !seen.has(path)) {
+        next.push(path);
+        seen.add(path);
+      } else {
+        changed = true;
+      }
+    }
+    if (next.length !== section.projects.length) changed = true;
+    section.projects = next;
+  }
+  const base = projectSections.find((section) => section.id === "projects");
+  for (const path of [...paths].reverse()) {
+    if (seen.has(path)) continue;
+    base.projects.unshift(path);
+    seen.add(path);
+    changed = true;
+  }
+  if (changed) saveProjectSections();
+}
+function clearProjectDropMarks() {
+  document
+    .querySelectorAll("#projects .drop-before, #projects .drop-after, #projects .drop-into")
+    .forEach((el) => el.classList.remove("drop-before", "drop-after", "drop-into"));
+}
+function moveProjectToSection(path, sectionId, beforePath = null, before = false) {
+  if (!path) return;
+  const target =
+    projectSections.find((section) => section.id === sectionId) ||
+    projectSections.find((section) => section.id === "projects");
+  if (!target) return;
+  for (const section of projectSections)
+    section.projects = section.projects.filter((item) => item !== path);
+  let at = target.projects.length;
+  if (beforePath && beforePath !== path) {
+    const index = target.projects.indexOf(beforePath);
+    if (index >= 0) at = index + (before ? 0 : 1);
+  }
+  target.projects.splice(Math.max(0, Math.min(at, target.projects.length)), 0, path);
+  saveProjectSections();
+  sidebar();
+  status("Moved project to " + target.name);
+}
+function placeChatMenu(menu, x, y) {
+  menu.hidden = false;
+  const rect = menu.getBoundingClientRect();
+  menu.style.left = Math.max(6, Math.min(x, innerWidth - rect.width - 6)) + "px";
+  menu.style.top = Math.max(6, Math.min(y, innerHeight - rect.height - 6)) + "px";
+}
+function showSidebarMenu(items, x, y) {
+  const menu = $("chat-menu");
+  menu.replaceChildren();
+  for (const item of items) {
+    if (item.separator) {
+      const sep = document.createElement("div");
+      sep.className = "menu-separator";
+      sep.setAttribute("role", "separator");
+      menu.append(sep);
+      continue;
+    }
+    if (item.heading) {
+      const heading = document.createElement("div");
+      heading.className = "menu-heading";
+      heading.textContent = item.heading;
+      menu.append(heading);
+      continue;
+    }
+    const button = document.createElement("button");
+    button.type = "button";
+    if (item.checked !== undefined) {
+      button.setAttribute("role", "menuitemradio");
+      button.setAttribute("aria-checked", String(!!item.checked));
+    } else {
+      button.setAttribute("role", "menuitem");
+    }
+    if (item.danger) button.className = "danger";
+    if (item.icon) {
+      button.append(icon(item.icon));
+    } else {
+      const check = document.createElement("span");
+      check.className = "menu-check";
+      check.setAttribute("aria-hidden", "true");
+      button.append(check);
+    }
+    const label = document.createElement("span");
+    label.textContent = item.label;
+    label.dir = "auto";
+    button.append(label);
+    if (item.checked) button.classList.add("checked");
+    button.onclick = () => {
+      closeChatMenu();
+      item.run();
+    };
+    menu.append(button);
+  }
+  placeChatMenu(menu, x, y);
+}
+function openProjectMenu(path, x, y) {
+  const items = [{ heading: "Move to section" }];
+  for (const section of projectSections) {
+    items.push({
+      label: section.name,
+      checked: section.projects.includes(path),
+      run: () => moveProjectToSection(path, section.id),
+    });
+  }
+  items.push(
+    {
+      label: "New section…",
+      run: () => askSectionDialog({ type: "create", movePath: path }),
+    },
+    { separator: true },
+    { label: "New chat", icon: "square-pen", run: () => create(path) },
+  );
+  showSidebarMenu(items, x, y);
+}
+function openSectionMenu(section, x, y) {
+  const items = [
+    {
+      label: "New section…",
+      icon: "folder-plus",
+      run: () => askSectionDialog({ type: "create" }),
+    },
+    {
+      label: "Rename section",
+      icon: "square-pen",
+      run: () => askSectionDialog({ type: "rename", section }),
+    },
+  ];
+  if (section.id !== "projects")
+    items.push({
+      label: "Delete section",
+      icon: "trash",
+      danger: true,
+      run: () => deleteProjectSection(section.id),
+    });
+  showSidebarMenu(items, x, y);
+}
+function askSectionDialog(action) {
+  sectionDialogAction = action;
+  const rename = action.type === "rename";
+  $("section-dialog-title").textContent = rename ? "Rename section" : "New section";
+  $("section-confirm").textContent = rename ? "Rename" : "Create";
+  $("section-name").value = rename ? action.section.name : "";
+  $("section-dialog").showModal();
+  $("section-name").focus();
+  $("section-name").select();
+}
+function deleteProjectSection(sectionId) {
+  const section = projectSections.find((item) => item.id === sectionId);
+  if (!section || section.id === "projects") return;
+  const base = projectSections.find((item) => item.id === "projects");
+  base.projects.unshift(...section.projects.filter((path) => !base.projects.includes(path)));
+  projectSections = projectSections.filter((item) => item !== section);
+  saveProjectSections();
+  sidebar();
+  status("Section deleted");
+}
 function sidebar() {
-  $("projects").replaceChildren();
+  const container = $("projects");
+  container.replaceChildren();
   const q = $("query").value.trim().toLowerCase();
   const list = chats.filter(
     (c) =>
@@ -545,48 +760,178 @@ function sidebar() {
       openChatMenu(c, e.clientX, e.clientY);
     });
   };
-  if (recent) list.forEach((c) => thread(c));
-  else
-    for (const path of new Set(list.map((c) => c.cwd))) {
-      const hide = closed.has(path) && !q;
-      const name = path.split("/").pop() || "/";
-      const group = document.createElement("div");
-      group.className = "project-group";
-      const head = document.createElement("div");
-      head.className = "project-head";
-      const toggle = row(
-        name,
-        hide ? "folder" : "folder-open",
-        () => {
-          if (hide) closed.delete(path);
-          else closed.add(path);
-          sidebar();
-        },
-        false,
-        head,
-      );
-      toggle.classList.add("project-toggle");
-      toggle.title = path;
-      const add = document.createElement("button");
-      add.type = "button";
-      add.className = "project-new";
-      add.title = "New chat in " + name;
-      add.setAttribute("aria-label", "New chat in " + name);
-      add.append(icon("plus"));
-      add.onclick = (e) => {
-        e.stopPropagation();
-        create(path);
+  if (recent) {
+    list.forEach((c) => thread(c));
+  } else {
+    const allPaths = [...new Set(chats.map((c) => c.cwd).filter(Boolean))];
+    reconcileProjectSections(allPaths);
+    const visiblePaths = new Set(list.map((c) => c.cwd));
+    const hideEmpty = !!q || filtered || archivedView;
+    for (const section of projectSections) {
+      const paths = section.projects.filter((path) => visiblePaths.has(path));
+      if (!paths.length && hideEmpty) continue;
+      const sectionEl = document.createElement("div");
+      sectionEl.className = "project-section" + (section.collapsed ? " collapsed" : "");
+      sectionEl.dataset.section = section.id;
+      const sectionHead = document.createElement("div");
+      sectionHead.className = "section-head";
+      const sectionToggle = document.createElement("button");
+      sectionToggle.type = "button";
+      sectionToggle.className = "section-toggle";
+      sectionToggle.title = section.name;
+      sectionToggle.setAttribute("aria-expanded", String(!section.collapsed));
+      sectionToggle.append(icon(section.collapsed ? "chevron-right" : "chevron-down"));
+      const sectionName = document.createElement("span");
+      sectionName.textContent = section.name;
+      sectionName.dir = "auto";
+      sectionToggle.append(sectionName);
+      sectionToggle.onclick = () => {
+        section.collapsed = !section.collapsed;
+        saveProjectSections();
+        sidebar();
       };
-      head.append(add);
-      group.append(head);
-      if (!hide) list.filter((c) => c.cwd === path).forEach((c) => thread(c, group));
-      $("projects").append(group);
+      const count = document.createElement("span");
+      count.className = "section-count";
+      count.textContent = String(section.projects.length);
+      count.title =
+        section.projects.length === 1 ? "1 project" : section.projects.length + " projects";
+      sectionHead.append(sectionToggle, count);
+      sectionHead.addEventListener("contextmenu", (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        openSectionMenu(section, e.clientX, e.clientY);
+      });
+      sectionEl.append(sectionHead);
+      sectionEl.addEventListener("dragover", (e) => {
+        if (!draggedProject) return;
+        e.preventDefault();
+        if (e.dataTransfer) e.dataTransfer.dropEffect = "move";
+        clearProjectDropMarks();
+        sectionEl.classList.add("drop-into");
+      });
+      sectionEl.addEventListener("drop", (e) => {
+        if (!draggedProject) return;
+        e.preventDefault();
+        e.stopPropagation();
+        const dragged = draggedProject;
+        draggedProject = null;
+        clearProjectDropMarks();
+        moveProjectToSection(dragged, section.id);
+      });
+      const body = document.createElement("div");
+      body.className = "section-body";
+      if (!section.collapsed) {
+        if (!paths.length) {
+          const empty = document.createElement("div");
+          empty.className = "section-empty";
+          empty.textContent = "No projects";
+          body.append(empty);
+        }
+        for (const path of paths) {
+          const hide = closed.has(path) && !q;
+          const name = path.split("/").pop() || "/";
+          const group = document.createElement("div");
+          group.className = "project-group";
+          group.dataset.project = path;
+          const head = document.createElement("div");
+          head.className = "project-head";
+          head.draggable = !q && !filtered;
+          const toggle = row(
+            name,
+            hide ? "folder" : "folder-open",
+            () => {
+              if (hide) closed.delete(path);
+              else closed.add(path);
+              sidebar();
+            },
+            false,
+            head,
+          );
+          toggle.classList.add("project-toggle");
+          toggle.title = path;
+          toggle.draggable = !q && !filtered;
+          const add = document.createElement("button");
+          add.type = "button";
+          add.className = "project-new";
+          add.title = "New chat in " + name;
+          add.setAttribute("aria-label", "New chat in " + name);
+          add.append(icon("plus"));
+          add.onclick = (e) => {
+            e.stopPropagation();
+            create(path);
+          };
+          head.append(add);
+          head.addEventListener("contextmenu", (e) => {
+            e.preventDefault();
+            e.stopPropagation();
+            openProjectMenu(path, e.clientX, e.clientY);
+          });
+          head.addEventListener("dragstart", (e) => {
+            if (e.target.closest?.(".project-new")) {
+              e.preventDefault();
+              return;
+            }
+            draggedProject = path;
+            group.classList.add("dragging");
+            if (e.dataTransfer) {
+              e.dataTransfer.effectAllowed = "move";
+              try {
+                e.dataTransfer.setData("text/plain", "project:" + path);
+                e.dataTransfer.setData("application/x-freehand-project", path);
+              } catch {}
+            }
+          });
+          head.addEventListener("dragend", () => {
+            group.classList.remove("dragging");
+            clearProjectDropMarks();
+            draggedProject = null;
+          });
+          head.addEventListener("dragover", (e) => {
+            if (!draggedProject || draggedProject === path) return;
+            e.preventDefault();
+            e.stopPropagation();
+            if (e.dataTransfer) e.dataTransfer.dropEffect = "move";
+            const rect = head.getBoundingClientRect();
+            const before = e.clientY < rect.top + rect.height / 2;
+            clearProjectDropMarks();
+            group.classList.add(before ? "drop-before" : "drop-after");
+          });
+          head.addEventListener("drop", (e) => {
+            if (!draggedProject || draggedProject === path) return;
+            e.preventDefault();
+            e.stopPropagation();
+            const rect = head.getBoundingClientRect();
+            const before = e.clientY < rect.top + rect.height / 2;
+            const dragged = draggedProject;
+            draggedProject = null;
+            clearProjectDropMarks();
+            moveProjectToSection(dragged, section.id, path, before);
+          });
+          group.append(head);
+          if (!hide) list.filter((c) => c.cwd === path).forEach((c) => thread(c, group));
+          body.append(group);
+        }
+      }
+      sectionEl.append(body);
+      container.append(sectionEl);
     }
+    if (!q && !filtered && !archivedView) {
+      const addSection = document.createElement("button");
+      addSection.type = "button";
+      addSection.className = "section-add";
+      addSection.append(icon("plus"));
+      const text = document.createElement("span");
+      text.textContent = "New section";
+      addSection.append(text);
+      addSection.onclick = () => askSectionDialog({ type: "create" });
+      container.append(addSection);
+    }
+  }
   if (archivedView && !list.length) {
     const empty = document.createElement("p");
     empty.className = "archived-empty";
     empty.textContent = "No archived chats";
-    $("projects").append(empty);
+    container.append(empty);
   }
   $("back").disabled = cursor <= 0;
   $("forward").disabled = cursor >= historyStack.length - 1;
@@ -3322,6 +3667,52 @@ $("archived").onclick = () => {
   sidebar();
 };
 $("all").onclick = () => openSourcesDialog();
+$("section-cancel").onclick = () => {
+  sectionDialogAction = null;
+  $("section-dialog").close();
+};
+$("section-form").onsubmit = (e) => {
+  const action = sectionDialogAction;
+  const value = $("section-name").value.trim().slice(0, 60);
+  if (!action || !value) {
+    e.preventDefault();
+    $("section-name").focus();
+    return;
+  }
+  sectionDialogAction = null;
+  if (action.type === "rename") {
+    action.section.name = value;
+    saveProjectSections();
+    sidebar();
+    status("Section renamed");
+    return;
+  }
+  const section = {
+    id: newProjectSectionId(),
+    name: value,
+    projects: [],
+    collapsed: false,
+  };
+  projectSections.push(section);
+  if (action.movePath) {
+    for (const item of projectSections)
+      item.projects = item.projects.filter((path) => path !== action.movePath);
+    section.projects.push(action.movePath);
+  }
+  saveProjectSections();
+  sidebar();
+  status("Section created");
+};
+$("section-dialog").addEventListener("cancel", () => {
+  sectionDialogAction = null;
+});
+$("section-name").addEventListener("keydown", (e) => {
+  if (e.key === "Escape") {
+    e.preventDefault();
+    sectionDialogAction = null;
+    $("section-dialog").close();
+  }
+});
 $("delete-cancel").onclick = () => {
   deleting = null;
   $("delete-dialog").close();
@@ -3414,7 +3805,12 @@ document.addEventListener("pointerdown", (e) => {
   if (!e.target.closest?.(".settings-wrap")) closeSettings();
 });
 window.addEventListener("contextmenu", (e) => {
-  if (!e.target.closest?.(".thread") && !e.target.closest?.("#chat-menu"))
+  if (
+    !e.target.closest?.(".thread") &&
+    !e.target.closest?.(".project-head") &&
+    !e.target.closest?.(".section-head") &&
+    !e.target.closest?.("#chat-menu")
+  )
     closeChatMenu();
 });
 window.addEventListener("blur", () => {

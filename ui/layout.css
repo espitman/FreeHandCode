@@ -2531,3 +2531,165 @@ body.booting #projects {
   .stats-pill.live::before { animation: none; }
   .stats-donut-seg { transition: none; }
 }
+
+/* Project sections */
+.project-section {
+  margin: 9px 0 3px;
+  border-radius: 11px;
+  transition: background 0.15s ease, box-shadow 0.15s ease;
+}
+.project-section:first-child { margin-top: 2px; }
+.project-section.drop-into {
+  background: #69a7ff0c;
+  box-shadow: inset 0 0 0 1px #4d8ddb66;
+}
+.section-head {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  height: 26px;
+  padding: 0 4px 0 2px;
+  border-radius: 7px;
+  color: #7f95b5;
+}
+.section-head:hover { background: #ffffff08; color: #aec1dc; }
+.section-toggle {
+  flex: 1;
+  min-width: 0;
+  height: 26px;
+  justify-content: flex-start;
+  gap: 5px;
+  padding: 0 3px;
+  border-radius: 6px;
+  color: inherit;
+  font-size: 10.5px;
+  font-weight: 650;
+  letter-spacing: 0.55px;
+  text-transform: uppercase;
+  text-align: left;
+}
+.section-toggle:hover { background: transparent; color: #c6d7ef; }
+.section-toggle img { width: 12px; height: 12px; opacity: 0.62; }
+.section-toggle span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  letter-spacing: 0.1px;
+}
+.section-count {
+  flex: none;
+  min-width: 16px;
+  padding: 1px 4px;
+  border-radius: 999px;
+  background: #ffffff0a;
+  color: #667c9c;
+  font-size: 9px;
+  font-weight: 600;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}
+.project-section.collapsed .section-head { margin-bottom: 1px; }
+.section-body { padding-bottom: 1px; }
+.section-empty {
+  margin: 2px 4px 5px;
+  padding: 8px 9px;
+  border: 1px dashed #24364f;
+  border-radius: 8px;
+  color: #5f7595;
+  font-size: 10.5px;
+  text-align: center;
+}
+.project-section.drop-into .section-empty { border-color: #4d8ddb99; color: #9fc7f8; }
+.section-add {
+  width: 100%;
+  height: 30px;
+  margin: 9px 0 6px;
+  justify-content: center;
+  gap: 6px;
+  border: 1px dashed #263750;
+  border-radius: 9px;
+  background: transparent;
+  color: #7f95b4;
+  font-size: 11px;
+  font-weight: 500;
+}
+.section-add:hover,
+.section-add:focus-visible {
+  border-color: #3d638f;
+  background: #132036;
+  color: #bcd8ff;
+}
+.section-add img { width: 12px; height: 12px; opacity: 0.72; }
+.project-group {
+  position: relative;
+  border-radius: 10px;
+  transition: opacity 0.15s ease;
+}
+.project-group.dragging { opacity: 0.42; }
+.project-head[draggable="true"],
+.project-toggle[draggable="true"] { cursor: grab; }
+.project-head[draggable="true"]:active,
+.project-toggle[draggable="true"]:active { cursor: grabbing; }
+.project-group.drop-before::before,
+.project-group.drop-after::after {
+  content: "";
+  position: absolute;
+  left: 16px;
+  right: 6px;
+  height: 2px;
+  z-index: 3;
+  border-radius: 99px;
+  background: #69a7ff;
+  box-shadow: 0 0 8px #69a7ffaa;
+  pointer-events: none;
+}
+.project-group.drop-before::before { top: -1px; }
+.project-group.drop-after::after { bottom: -1px; }
+#chat-menu .menu-heading {
+  padding: 5px 9px 4px 30px;
+  color: #859ab9;
+  font-size: 9.5px;
+  font-weight: 650;
+  letter-spacing: 0.5px;
+  text-transform: uppercase;
+}
+#chat-menu .menu-separator {
+  height: 1px;
+  margin: 4px 5px;
+  background: #2d3d55;
+}
+#chat-menu .menu-check {
+  flex: none;
+  width: 14px;
+  color: #82b9ff;
+  font-size: 11px;
+  font-weight: 700;
+  text-align: center;
+}
+#chat-menu button.checked .menu-check::before { content: "✓"; }
+#chat-menu button.checked { color: #cfe4ff; background: #1e314a; }
+#section-dialog form {
+  flex-direction: column;
+  gap: 12px;
+  width: 300px;
+  max-width: 80vw;
+}
+#section-dialog strong {
+  color: #dbe6f8;
+  font-size: 13px;
+  font-weight: 600;
+}
+#section-name {
+  width: 100%;
+  height: 34px;
+  padding: 0 10px;
+  border: 1px solid #35435a;
+  border-radius: 8px;
+  background: #0f1828;
+  color: #eef5ff;
+  font-size: 13px;
+}
+#section-name:focus { border-color: #5d91d6; box-shadow: 0 0 0 2px #69a7ff24; }
+.dialog-actions button { padding: 0 13px; }
+#section-confirm { background: #2e5f9d; color: #fff; }
+#section-confirm:hover { background: #3973bb; }

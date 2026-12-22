@@ -367,6 +367,24 @@
         <div id="sources-all" class="sources-all"></div>
       </div>
     </dialog>
+    <dialog id="section-dialog">
+      <form method="dialog" id="section-form">
+        <strong id="section-dialog-title">New section</strong>
+        <input
+          id="section-name"
+          type="text"
+          maxlength="60"
+          dir="auto"
+          placeholder="Section name"
+          autocomplete="off"
+          aria-label="Section name"
+        />
+        <div class="dialog-actions">
+          <button type="button" id="section-cancel">Cancel</button>
+          <button type="submit" id="section-confirm">Create</button>
+        </div>
+      </form>
+    </dialog>
     <dialog id="delete-dialog">
       <form method="dialog" id="delete-form">
         <p>

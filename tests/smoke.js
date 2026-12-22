@@ -273,6 +273,68 @@ app.once("browser-window-created", (_, win) => {
           document.querySelectorAll('.project-group .thread').length===2,
           document.querySelector('.project-new')?.title.startsWith('New chat in ')]
       })()`),[true,true,true,true,true])
+      assert.deepEqual(await run(`(() => {
+        const path=current.cwd;
+        const def=projectSections.find(s=>s.id==='projects');
+        const initial=def.projects.includes(path);
+        document.querySelector('.section-add').click();
+        const dlg=document.getElementById('section-dialog');
+        const opened=dlg.open && document.getElementById('section-dialog-title').textContent==='New section';
+        document.getElementById('section-name').value='Work';
+        document.getElementById('section-form').requestSubmit();
+        const work=projectSections.find(s=>s.name==='Work');
+        const emptySection=!!work && work.projects.length===0 && document.querySelectorAll('.project-section').length===2;
+        const menu=document.getElementById('chat-menu');
+        const projectHead=()=>document.querySelector('.project-group[data-project="'+CSS.escape(path)+'"] .project-head');
+        projectHead().dispatchEvent(new MouseEvent('contextmenu',{bubbles:true,cancelable:true,clientX:40,clientY:40}));
+        const labels=[...menu.querySelectorAll('button')].map(b=>b.textContent.trim());
+        const menuOk=!menu.hidden && labels.includes('Projects')&&labels.includes('Work')&&labels.includes('New section…')&&labels.includes('New chat');
+        [...menu.querySelectorAll('button')].find(b=>b.textContent.trim()==='Work').click();
+        const moved=work.projects.includes(path)&&!def.projects.includes(path)&&!!projectHead();
+        projectHead().dispatchEvent(new MouseEvent('contextmenu',{bubbles:true,cancelable:true,clientX:40,clientY:40}));
+        [...menu.querySelectorAll('button')].find(b=>b.textContent.trim()==='New section…').click();
+        const newFromProjectDialog=dlg.open && document.getElementById('section-dialog-title').textContent==='New section';
+        document.getElementById('section-name').value='Temp';
+        document.getElementById('section-form').requestSubmit();
+        const temp=projectSections.find(s=>s.name==='Temp');
+        const movedNew=!!temp && temp.projects.includes(path) && !work.projects.includes(path);
+        const sectionHead=document.querySelector('.project-section[data-section="'+temp.id+'"] .section-head');
+        sectionHead.dispatchEvent(new MouseEvent('contextmenu',{bubbles:true,cancelable:true,clientX:40,clientY:40}));
+        const sectionMenu=[...menu.querySelectorAll('button')].map(b=>b.textContent.trim());
+        [...menu.querySelectorAll('button')].find(b=>b.textContent.trim()==='Rename section').click();
+        document.getElementById('section-name').value='Personal';
+        document.getElementById('section-form').requestSubmit();
+        const renamed=temp.name==='Personal'&&document.querySelector('.project-section[data-section="'+temp.id+'"] .section-toggle span')?.textContent==='Personal';
+        document.querySelector('.project-section[data-section="'+temp.id+'"] .section-toggle').click();
+        const collapsed=temp.collapsed && document.querySelector('.project-section[data-section="'+temp.id+'"]').classList.contains('collapsed') && !document.querySelector('.project-section[data-section="'+temp.id+'"] .project-group');
+        document.querySelector('.project-section[data-section="'+temp.id+'"] .section-toggle').click();
+        moveProjectToSection(path,def.id);
+        draggedProject=path;
+        const target=document.querySelector('.project-section[data-section="'+temp.id+'"]');
+        target.dispatchEvent(new DragEvent('dragover',{bubbles:true,cancelable:true}));
+        const dropMarked=target.classList.contains('drop-into');
+        target.dispatchEvent(new DragEvent('drop',{bubbles:true,cancelable:true}));
+        const dragMoved=temp.projects.includes(path)&&!def.projects.includes(path)&&draggedProject===null;
+        moveProjectToSection(path,def.id);
+        const extra={id:'tmp-project',cwd:'/tmp/fh-other-project',title:'Other',messages:[]};
+        chats.push(extra);sidebar();
+        const extraGroup=[...document.querySelectorAll('.project-group')].find(g=>g.dataset.project===extra.cwd);
+        const extraHead=extraGroup.querySelector('.project-head');
+        draggedProject=path;
+        const rect=extraHead.getBoundingClientRect();
+        extraHead.dispatchEvent(new DragEvent('dragover',{bubbles:true,cancelable:true,clientY:rect.bottom-1}));
+        const reorderMark=extraGroup.classList.contains('drop-after');
+        extraHead.dispatchEvent(new DragEvent('drop',{bubbles:true,cancelable:true,clientY:rect.bottom-1}));
+        const order=projectSections.find(s=>s.id==='projects').projects;
+        const reordered=reorderMark&&order.indexOf(path)>order.indexOf(extra.cwd);
+        chats.splice(chats.indexOf(extra),1);sidebar();
+        document.querySelector('.project-section[data-section="'+temp.id+'"] .section-head').dispatchEvent(new MouseEvent('contextmenu',{bubbles:true,cancelable:true,clientX:40,clientY:40}));
+        [...menu.querySelectorAll('button')].find(b=>b.textContent.trim()==='Delete section').click();
+        const deleted=!projectSections.some(s=>s.id===temp.id)&&def.projects.includes(path);
+        deleteProjectSection(work.id);
+        const cleaned=!projectSections.some(s=>s.id===work.id)&&document.querySelectorAll('.project-section').length===1;
+        return [initial,opened,emptySection,menuOk,moved,newFromProjectDialog,movedNew,sectionMenu.join(',')==='New section…,Rename section,Delete section',renamed,collapsed,dropMarked,dragMoved,reordered,deleted,cleaned];
+      })()`),[true,true,true,true,true,true,true,true,true,true,true,true,true,true,true])
       assert.deepEqual(await run(`(async () => {
         const target=chats.find(c=>c.session);
         const threadFor=()=>[...document.querySelectorAll('.project-group .thread')]
