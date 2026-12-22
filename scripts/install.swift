@@ -36,9 +36,26 @@ do {
     try validate(candidate, version)
     if fm.fileExists(atPath: target.path) {
         try validate(target)
-        // Exchange on the same volume so the launch path never disappears.
-        guard renamex_np(candidate.path, target.path, UInt32(RENAME_SWAP)) == 0 else {
-            throw NSError(domain: NSPOSIXErrorDomain, code: Int(errno))
+        // Preserve the pinned bundle directory and atomically replace its signed contents.
+        let incoming = candidate.appendingPathComponent("Contents")
+        let current = target.appendingPathComponent("Contents")
+        for dir in [incoming, current] {
+            let info = try dir.resourceValues(forKeys: [.isDirectoryKey, .isSymbolicLinkKey])
+            guard info.isDirectory == true, info.isSymbolicLink != true else {
+                throw NSError(domain: "Invalid Contents directory", code: 1)
+            }
+        }
+        func exchange() throws {
+            guard renamex_np(incoming.path, current.path, UInt32(RENAME_SWAP)) == 0 else {
+                throw NSError(domain: NSPOSIXErrorDomain, code: Int(errno))
+            }
+        }
+        try exchange()
+        do {
+            try validate(target, version)
+        } catch {
+            try exchange()
+            throw error
         }
     } else {
         try fm.moveItem(at: candidate, to: target)

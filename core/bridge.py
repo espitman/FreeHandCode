@@ -175,8 +175,6 @@ def go_post(agent, url, headers, body, read_stream):
     if url != BASE + "/chat/completions":
         raise RuntimeError("FreeHand Code requires the OpenCode Go endpoint")
     ctl = controls.get(agent.h.name) if hasattr(agent, "h") else None
-    if ctl and not getattr(ctl.agent, "_compacting", False):
-        body = computer["prepare"](ctl, with_rules(body, ctl.project_rules))
     accounts = json.loads(subprocess.check_output(
         [str(Path.home() / ".opencode/bin/opencode"), "auth", "export", "opencode"]
     ))
@@ -193,9 +191,25 @@ def go_post(agent, url, headers, body, read_stream):
         "x-opencode-session": str(agent.meta["session_id"]),
         "Authorization": "Bearer " + token,
     }
+    if ctl and not getattr(ctl.agent, "_compacting", False):
+        if body.get("tools") and computer["settings"]():
+            def predict(payload):
+                response = _post(agent, url, headers, payload, read_stream)
+                record_charge(ctl, payload, response)
+                return response
+            computer["route_check"](ctl, body.get("model"), predict)
+        body = computer["prepare"](ctl, with_rules(body, ctl.project_rules))
+        retry = computer["retry_call"](ctl, body)
+        if retry:
+            return retry
     result = _post(agent, url, headers, body, read_stream)
     if isinstance(result, dict):
         computer["translate"](result)
+    record_charge(ctl, body, result)
+    return result
+
+
+def record_charge(ctl, body, result):
     usage = (result.get("usage") or {}) if isinstance(result, dict) else {}
     charge = usage.pop("_go", None) or usage.get("opencode") or {}
     if ctl:
@@ -203,7 +217,6 @@ def go_post(agent, url, headers, body, read_stream):
             charge = {}
         event(ctl.dir.name, {"type": "go_charge", "source": charge.get("billing_source"),
                              "model": body.get("model"), "listCost": charge.get("list_cost")})
-    return result
 
 
 providers._post = go_post
@@ -279,9 +292,15 @@ class AppController(control.Controller):
         super().observe(kind, data)
 
     def turn(self, text, images):
+        self.inspections = {}
+        self.cursor_point = None
         self.permission_stop = None
         self.request_text = text
         self.permission_hint = None
+        self.agent.sync()
+        self.recent_task = computer["recent_task"](self.agent.items)
+        self.retry_target = None
+        self.retry_actions = []
         self.ui_only = computer["ui_request"](text)
         if self.ui_only and not computer["settings"]():
             self.emit({"type":"turn_end", "status":"error",

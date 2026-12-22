@@ -3182,12 +3182,13 @@ async function computerSettings(action) {
     $("computer-choose").classList.toggle("active", !!state.name);
     $("computer-accessibility").hidden = state.accessibility;
     $("computer-recording").hidden = !state.screen || state.recording;
+    $("computer-cursor").checked = state.cursor;
     $("computer-screen").checked = state.screen;
   } catch (error) {
     $("computer-info").textContent = error.message;
   }
 }
-for (const id of ["auto", "choose", "off", "accessibility", "screen", "recording"]) {
+for (const id of ["auto", "choose", "off", "accessibility", "cursor", "screen", "recording"]) {
   $("computer-"+id).onclick = () => computerSettings(id);
 }
 function syncSettings() {

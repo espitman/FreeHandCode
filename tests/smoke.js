@@ -566,7 +566,10 @@ app.once("browser-window-created", (_, win) => {
         assert.equal(await run("api.computer().then(s => s.name)"), "");
         assert.equal(await run("api.computer('auto').then(s => s.auto)"), true);
         assert.equal(await run("api.computer().then(s => s.auto)"), true);
+        assert.equal(await run("api.computer().then(s => s.cursor)"), true);
+        assert.equal(await run("api.computer('cursor').then(s => s.cursor)"), false);
         assert.equal(await run("api.computer('choose').then(s => s.name)"), "TextEdit");
+        assert.equal(await run("api.computer().then(s => s.cursor)"), false);
         assert.equal(await run("api.computer('screen').then(s => s.screen)"), true);
         assert.equal(await run("api.computer('off').then(s => s.name)"), "");
       } finally {

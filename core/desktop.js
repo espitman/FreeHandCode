@@ -32,7 +32,14 @@ function previousRunning() {
 const replacing = previousRunning();
 const primaryInstance = replacing || app.requestSingleInstanceLock();
 if (!primaryInstance) app.quit();
+// The packaged app starts as an accessory so Launch Services cannot create
+// a second tile before Electron loads this file.
+if (primaryInstance && !replacing && app.isPackaged && process.platform === "darwin") {
+  app.setActivationPolicy("regular");
+}
 if (replacing) {
+  // The old instance owns the Dock tile until the new window is ready.
+  app.dock?.hide();
   const started = Date.now();
   const acquire = setInterval(() => {
     if (previousRunning()) {
@@ -40,7 +47,8 @@ if (replacing) {
       return;
     }
     clearInterval(acquire);
-    if (!app.requestSingleInstanceLock()) app.quit();
+    if (!app.requestSingleInstanceLock()) return app.quit();
+    if (process.platform === "darwin") app.setActivationPolicy("regular");
   }, 250);
 }
 let busy = false;

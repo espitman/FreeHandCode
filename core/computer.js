@@ -5,11 +5,12 @@ const {promisify} = require("util");
 
 module.exports = function registerComputer(read, write, catalog, getWindow) {
   function store(config) {
-    write("computer", (config.path || config.auto) ? {...config, vision:catalog.available().filter(m=>m.vision).map(m=>m.id)} : {});
+    const cursor = config.cursor ?? read("computer",{}).cursor ?? true;
+    write("computer", (config.path || config.auto) ? {...config, cursor, vision:catalog.available().filter(m=>m.vision).map(m=>m.id)} : {cursor});
   }
   function state() {
     const cfg = read("computer", {});
-    return {auto:!!cfg.auto, name:cfg.path ? path.basename(cfg.path, ".app") : "", screen:!!cfg.screen,
+    return {cursor:cfg.cursor !== false, auto:!!cfg.auto, name:cfg.path ? path.basename(cfg.path, ".app") : "", screen:!!cfg.screen,
       accessibility:systemPreferences.isTrustedAccessibilityClient(false),
       recording:systemPreferences.getMediaAccessStatus("screen") === "granted"};
   }
@@ -28,6 +29,10 @@ module.exports = function registerComputer(read, write, catalog, getWindow) {
         store({path:target, screen:false});
       }
     } else if (action === "off") store({});
+    else if (action === "cursor") {
+      const cfg = read("computer",{});
+      store({...cfg, cursor:cfg.cursor === false});
+    }
     else if (action === "screen") {
       const cfg = read("computer",{});
       if (cfg.path || cfg.auto) store({...cfg, screen:!cfg.screen});
