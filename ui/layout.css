@@ -628,6 +628,8 @@ button.source-all:hover {
   object-fit: cover;
   border: 1px solid #242f42;
   border-radius: 12px;
+  filter: none;
+  opacity: 1;
   transition: border-color 0.12s, transform 0.12s;
 }
 .source-tile:hover:not(:disabled) img {
@@ -1036,6 +1038,8 @@ hr {
   border: 1px solid #242f42;
   border-radius: 12px;
   background: #0d121d;
+  filter: none;
+  opacity: 1;
   cursor: zoom-in;
 }
 .body img.markdown-image.missing {
@@ -1073,6 +1077,8 @@ dialog.image-lightbox::backdrop {
   border: 1px solid #35435a;
   border-radius: 16px;
   box-shadow: 0 24px 80px rgba(0, 0, 0, 0.6);
+  filter: none;
+  opacity: 1;
 }
 .message.user {
   margin-left: auto;
@@ -1355,7 +1361,8 @@ dialog.image-lightbox::backdrop {
   display: block;
   width: 56px;
   height: 56px;
-  object-fit: cover;
+  object-fit: contain;
+  background: #0d121d;
   border-radius: 10px;
   border: 1px solid #2b384e;
   filter: none;
@@ -1434,12 +1441,13 @@ dialog.image-lightbox::backdrop {
 .message-images img {
   display: block;
   cursor: zoom-in;
-  width: auto;
-  height: auto;
+  width: 180px;
+  height: 180px;
   max-width: 180px;
   max-height: 180px;
   border-radius: 10px;
-  object-fit: cover;
+  background: #0d121d;
+  object-fit: contain;
   filter: none;
   opacity: 1;
 }
@@ -1449,9 +1457,12 @@ dialog.image-lightbox::backdrop {
   flex: none;
 }
 .waiting-images img {
+  flex: none;
   width: 22px;
   height: 22px;
-  object-fit: cover;
+  object-fit: contain;
+  background: #0d121d;
+  border: 1px solid #2b384e;
   border-radius: 5px;
   filter: none;
   opacity: 1;

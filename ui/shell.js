@@ -1865,12 +1865,6 @@ function openImagePreview(src, alt) {
   document.body.append(overlay);
   overlay.showModal();
 }
-const attachmentSizes = new WeakMap();
-function fitAttachmentSize(img, size) {
-  if (!size) return;
-  img.style.width = size.width + "px";
-  img.style.height = size.height + "px";
-}
 function attachmentNode(a) {
   const kind = attachmentKind(a);
   if (kind === "image") {
@@ -1878,23 +1872,6 @@ function attachmentNode(a) {
     img.src = attachmentSrc(a);
     img.alt = a.name || "Image";
     img.title = a.name || "Image";
-    fitAttachmentSize(img, attachmentSizes.get(a));
-    img.addEventListener(
-      "load",
-      () => {
-        let size = attachmentSizes.get(a);
-        if (!size) {
-          const scale = Math.min(1, 180 / Math.max(img.naturalWidth, img.naturalHeight));
-          size = {
-            width: Math.max(1, Math.round(img.naturalWidth * scale)),
-            height: Math.max(1, Math.round(img.naturalHeight * scale)),
-          };
-          attachmentSizes.set(a, size);
-        }
-        fitAttachmentSize(img, size);
-      },
-      { once: true },
-    );
     img.onclick = () => {
       if (img.src) openImagePreview(img.src, img.alt);
     };

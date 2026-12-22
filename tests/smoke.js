@@ -590,10 +590,30 @@ app.once("browser-window-created", (_, win) => {
         const img=document.querySelector('.assistant:last-child .body img.markdown-image');
         for (let i=0;i<50 && img && !img.src;i++) await new Promise(r=>setTimeout(r,100));
         const ok=!!img && img.src.startsWith('data:image/png;base64,') && img.alt==='icon' && !img.classList.contains('missing');
+        const style=getComputedStyle(img||document.body);
+        const natural=!!img && style.filter==='none' && style.opacity==='1';
         const text=document.querySelector('.assistant:last-child .body').textContent;
         current=prev; draw();
-        return [ok, text==='before  after'];
-      })()`),[true,true])
+        return [ok, text==='before  after', natural];
+      })()`),[true,true,true])
+      assert.deepEqual(await run(`(() => {
+        const a={kind:'image',name:'box.png',type:'image/png',data:'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAFgwJ/l8V2AAAAAElFTkSuQmCC'};
+        const messages=document.createElement('div'); messages.className='message-images';
+        const composer=document.createElement('div'); composer.className='attachment';
+        const waiting=document.createElement('span'); waiting.className='waiting-images';
+        messages.append(attachmentNode(a)); composer.append(attachmentNode(a)); waiting.append(attachmentNode(a));
+        document.body.append(messages,composer,waiting);
+        const ms=getComputedStyle(messages.querySelector('img'));
+        const cs=getComputedStyle(composer.querySelector('img'));
+        const ws=getComputedStyle(waiting.querySelector('img'));
+        const fixed=ms.width==='180px' && ms.height==='180px' && ms.objectFit==='contain' &&
+          cs.width==='56px' && cs.height==='56px' && cs.objectFit==='contain' &&
+          ws.width==='22px' && ws.height==='22px' && ws.objectFit==='contain' &&
+          !messages.querySelector('img').style.width && !composer.querySelector('img').style.width &&
+          !waiting.querySelector('img').style.width;
+        messages.remove(); composer.remove(); waiting.remove();
+        return [fixed];
+      })()`),[true])
       assert.deepEqual(await run(`(() => {
         const c={cwd:current.cwd,model:current.model,title:'Timeline',messages:[
           {role:'user',text:'first'},{role:'assistant',text:'answer one'},
