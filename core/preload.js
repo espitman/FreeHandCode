@@ -1,11 +1,14 @@
 const { contextBridge, ipcRenderer, webUtils } = require("electron");
 contextBridge.exposeInMainWorld("api", {
+  suggestNext: data => ipcRenderer.invoke("suggest-next", data),
+  cancelSuggestion: () => ipcRenderer.send("cancel-suggestion"),
   summarizeProgress: data => ipcRenderer.invoke("task-progress", data),
   computer: action => ipcRenderer.invoke("computer", action),
   models: () => ipcRenderer.invoke("models"),
   usage: () => ipcRenderer.invoke("usage"),
   chatStats: (session) => ipcRenderer.invoke("chat-stats", session),
   version: () => ipcRenderer.invoke("version"),
+  listSkills: (cwd) => ipcRenderer.invoke("list-skills", cwd),
   gitStatus: (cwd) => ipcRenderer.invoke("git-status", cwd),
   gitDiff: (cwd, file) => ipcRenderer.invoke("git-diff", cwd, file),
   openExternal: (url) => ipcRenderer.invoke("open-external", url),

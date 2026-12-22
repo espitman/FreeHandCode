@@ -10,6 +10,7 @@
     <link rel="stylesheet" href="layout.css" />
     <script defer src="task-usage.js"></script>
     <script defer src="progress.js"></script>
+    <script defer src="suggestion.js"></script>
     <script defer src="shell.js"></script>
   </head>
   <body class="booting">
@@ -229,13 +230,21 @@
           <div id="status"></div>
         </div>
         <div id="composer">
+          <div id="skill-menu" role="listbox" aria-label="Skills" hidden></div>
           <div id="attachments" hidden></div>
+          <div class="prompt-input">
           <textarea
             rows="2"
             dir="auto"
             placeholder="Work with FreeHand"
             aria-label="Message"
+            aria-haspopup="listbox"
+            aria-controls="skill-menu"
+            aria-expanded="false"
+            aria-autocomplete="list"
           ></textarea>
+          <kbd id="suggestion-tab" hidden>Tab</kbd>
+          </div>
           <div class="toolbar">
             <button
               id="attach"

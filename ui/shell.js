@@ -39,6 +39,12 @@ const waiting = new Map();
 const localPending = new Map();
 const promotedSteers = new WeakMap();
 let attachments = [];
+const skillMenu = $("skill-menu");
+const skillCache = new Map();
+let skillItems = [],
+  skillActive = 0,
+  skillRange = null,
+  skillSeq = 0;
 let editingIndex = -1;
 const picker = $("model");
 let choices = [],
@@ -257,6 +263,7 @@ function scheduleDraftSave() {
   }, 300);
 }
 function restoreDraft(chat) {
+  closeSkills();
   const d = drafts.get(draftKey(chat));
   box.value = typeof d?.text === "string" ? d.text : "";
   attachments = (d?.attachments || []).map((a) => ({ ...a }));
@@ -265,6 +272,7 @@ function restoreDraft(chat) {
 }
 loadDrafts();
 function select(chat, push = true) {
+  suggestion.clear();
   saveDraft(current);
   if (push && chat !== current) historyStack.splice(++cursor, Infinity, chat);
   if (chat?.unread) {
@@ -1925,6 +1933,7 @@ function cleanAttachments(list) {
     });
 }
 function renderAttachments() {
+  if (attachments.length) suggestion.clear();
   const boxEl = $("attachments");
   boxEl.replaceChildren();
   boxEl.hidden = !attachments.length;
@@ -3064,6 +3073,7 @@ function renderMessage(m, index, list) {
         edit.setAttribute("aria-label", "Edit from here");
         edit.append(icon("square-pen"));
         edit.onclick = () => {
+          suggestion.clear();
           editingIndex = index;
           messages();
         };
@@ -3242,6 +3252,7 @@ async function rewindTo(index) {
       target,
       what: "conversation",
     });
+    suggestion.clear();
     c.messages.length = index;
     editingIndex = -1;
     save();
@@ -3283,6 +3294,8 @@ async function commitEdit(index, value, original) {
   }
 }
 async function send(mode) {
+  suggestion.clear();
+  closeSkills();
   if (running) {
     if (!mode) return api.stop();
     if (current !== running)
@@ -3784,7 +3797,8 @@ function eventReceived(e) {
       }
       reply.at = Date.now();
       finishTaskUsage(c, reply);
-      save();
+      const saved = save();
+      if (ok && current === c) suggestion.stage(c, reply, saved);
       if (current === c) refreshChanges(c);
       break;
     }
@@ -3839,6 +3853,7 @@ function eventReceived(e) {
         }
       }
       setTimeout(resumeQueuedChats, 0);
+      suggestion.idle(c);
       return;
     }
   }
@@ -3846,6 +3861,10 @@ function eventReceived(e) {
   if (current === c) messages(false);
 }
 window.addEventListener("beforeunload", () => saveDraft(current));
+const suggestion = createSuggestion(box, $("suggestion-tab"), api.suggestNext,
+  api.cancelSuggestion, (chat, reply) => current === chat && chat.messages.at(-1) === reply &&
+    !box.value && !attachments.length && editingIndex < 0 && !editingQueued &&
+    !pendingFor(chat).length && !chat.queue?.length, textDirection);
 api.onEvent(eventReceived);
 api.onDeepLink(openChatById);
 api.version().then((v) => {
@@ -3855,11 +3874,210 @@ function resize() {
   box.style.height = "auto";
   box.style.height = box.scrollHeight + "px";
 }
+function closeSkills() {
+  if (!skillMenu || skillMenu.hidden) return;
+  skillMenu.hidden = true;
+  skillMenu.replaceChildren();
+  skillItems = [];
+  skillRange = null;
+  skillActive = 0;
+  box.setAttribute("aria-expanded", "false");
+  box.removeAttribute("aria-activedescendant");
+}
+function listSkills(cwd) {
+  const key = typeof cwd === "string" ? cwd : "";
+  const now = Date.now();
+  const hit = skillCache.get(key);
+  if (hit && (hit.pending || now - hit.at < 15000)) return hit.promise;
+  const request = (typeof api.listSkills === "function" ? api.listSkills(key) : Promise.resolve([]))
+    .then((list) =>
+      Array.isArray(list)
+        ? list
+            .filter((s) => s && typeof s.name === "string" && s.name)
+            .map((s) => ({
+              name: s.name,
+              description: typeof s.description === "string" ? s.description : "",
+              scope: s.scope === "project" ? "project" : "user",
+            }))
+        : [],
+    )
+    .catch(() => []);
+  const entry = { at: now, promise: request, pending: true };
+  request.finally(() => {
+    entry.pending = false;
+    entry.at = Date.now();
+  });
+  skillCache.set(key, entry);
+  return request;
+}
+function skillContext() {
+  if (box.selectionStart !== box.selectionEnd || box.selectionStart == null) return null;
+  const before = box.value.slice(0, box.selectionStart);
+  const match = /(^|\s)\$([^\s$]*)$/.exec(before);
+  if (!match) return null;
+  return {
+    start: match.index + match[1].length,
+    end: box.selectionStart,
+    query: match[2],
+  };
+}
+function setSkillActive(index) {
+  if (!skillItems.length) return;
+  skillActive = (index + skillItems.length) % skillItems.length;
+  const options = skillMenu.querySelectorAll(".skill-item");
+  options.forEach((option, i) => option.setAttribute("aria-selected", i === skillActive ? "true" : "false"));
+  const active = options[skillActive];
+  if (active) {
+    box.setAttribute("aria-activedescendant", active.id);
+    active.scrollIntoView({ block: "nearest" });
+  }
+}
+function skillIcon() {
+  const ns = "http://www.w3.org/2000/svg";
+  const svg = document.createElementNS(ns, "svg");
+  svg.setAttribute("viewBox", "0 0 24 24");
+  svg.setAttribute("aria-hidden", "true");
+  svg.setAttribute("fill", "none");
+  svg.setAttribute("stroke", "currentColor");
+  svg.setAttribute("stroke-width", "1.6");
+  svg.setAttribute("stroke-linejoin", "round");
+  svg.setAttribute("stroke-linecap", "round");
+  for (const d of [
+    "M12 3 4.5 7.5v9L12 21l7.5-4.5v-9L12 3Z",
+    "m4.5 7.5 7.5 4.5 7.5-4.5",
+    "M12 12v9",
+  ]) {
+    const path = document.createElementNS(ns, "path");
+    path.setAttribute("d", d);
+    svg.append(path);
+  }
+  return svg;
+}
+function renderSkillMenu(items, query, ctx) {
+  const q = String(query || "").trim().toLowerCase();
+  const matches = (Array.isArray(items) ? items : [])
+    .filter((s) => s && typeof s.name === "string" && s.name)
+    .filter(
+      (s) =>
+        !q ||
+        s.name.toLowerCase().includes(q) ||
+        String(s.description || "").toLowerCase().includes(q),
+    )
+    .sort(
+      (a, b) =>
+        Number(b.name.toLowerCase().startsWith(q)) - Number(a.name.toLowerCase().startsWith(q)) ||
+        a.name.localeCompare(b.name),
+    )
+    .slice(0, 60);
+  skillMenu.replaceChildren();
+  skillItems = matches;
+  skillRange = { ...ctx };
+  skillActive = 0;
+  if (!matches.length) {
+    const empty = document.createElement("div");
+    empty.className = "skill-empty";
+    empty.textContent = items && items.length ? "No matching skills" : "No skills found";
+    skillMenu.append(empty);
+    box.removeAttribute("aria-activedescendant");
+  } else {
+    matches.forEach((skill, index) => {
+      const option = document.createElement("button");
+      option.type = "button";
+      option.className = "skill-item";
+      option.id = "skill-option-" + index;
+      option.setAttribute("role", "option");
+      option.setAttribute("aria-selected", index === 0 ? "true" : "false");
+      option.dir = "ltr";
+      option.title = skill.description || skill.name;
+      const icon = document.createElement("span");
+      icon.className = "skill-icon";
+      icon.append(skillIcon());
+      const name = document.createElement("span");
+      name.className = "skill-name";
+      name.textContent = skill.name;
+      const desc = document.createElement("span");
+      desc.className = "skill-desc";
+      desc.textContent = skill.description || "Local skill";
+      const source = document.createElement("span");
+      source.className = "skill-source";
+      source.textContent = "From " + (skill.scope === "project" ? "project" : "user");
+      option.append(icon, name, desc, source);
+      option.addEventListener("mousedown", (event) => {
+        event.preventDefault();
+        chooseSkill(index);
+      });
+      option.addEventListener("mouseenter", () => setSkillActive(index));
+      skillMenu.append(option);
+    });
+    box.setAttribute("aria-activedescendant", "skill-option-0");
+  }
+  skillMenu.hidden = false;
+  box.setAttribute("aria-expanded", "true");
+}
+function chooseSkill(index = skillActive) {
+  const skill = skillItems[index];
+  if (!skill || !skillRange) return;
+  const ctx = skillRange;
+  const insert = "$" + skill.name + " ";
+  const value = box.value;
+  box.value = value.slice(0, ctx.start) + insert + value.slice(ctx.end);
+  const caret = ctx.start + insert.length;
+  box.setSelectionRange(caret, caret);
+  closeSkills();
+  syncBoxDir();
+  resize();
+  scheduleDraftSave();
+  box.focus();
+}
+async function syncSkills() {
+  const ctx = skillContext();
+  const seq = ++skillSeq;
+  if (!ctx) {
+    closeSkills();
+    return;
+  }
+  const items = await listSkills(current?.cwd || "");
+  if (seq !== skillSeq) return;
+  const live = skillContext();
+  if (!live) {
+    closeSkills();
+    return;
+  }
+  if (live.start !== ctx.start || live.end !== ctx.end || live.query !== ctx.query) {
+    syncSkills();
+    return;
+  }
+  renderSkillMenu(items, live.query, live);
+}
 box.oninput = () => {
   resize();
   scheduleDraftSave();
+  syncSkills();
 };
+box.addEventListener("blur", closeSkills);
 box.onkeydown = (e) => {
+  if (!skillMenu.hidden && !e.isComposing) {
+    if (e.key === "Escape") {
+      e.preventDefault();
+      e.stopPropagation();
+      closeSkills();
+      return;
+    }
+    if (skillItems.length) {
+      if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+        e.preventDefault();
+        e.stopPropagation();
+        setSkillActive(skillActive + (e.key === "ArrowDown" ? 1 : -1));
+        return;
+      }
+      if (e.key === "Enter" || e.key === "Tab") {
+        e.preventDefault();
+        e.stopPropagation();
+        chooseSkill();
+        return;
+      }
+    }
+  }
   if (e.key === "Enter" && !e.shiftKey && !e.isComposing) {
     e.preventDefault();
     if (!running) return send();

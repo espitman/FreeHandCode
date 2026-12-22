@@ -927,6 +927,22 @@ app.once("browser-window-created", (_, win) => {
         drafts.delete('draft-smoke-a');drafts.delete('draft-smoke-b');persistDrafts();
         return [!!saved&&saved.text==='نیمه‌کاره draft'&&saved.attachments.length===3,restored,empty,persisted];
       })()`),[true,true,true,true]);
+      assert.deepEqual(await run(`(() => {
+        const box=document.querySelector('textarea');
+        const menu=document.getElementById('skill-menu');
+        box.value='$';box.setSelectionRange(1,1);
+        renderSkillMenu([{name:'smoke-skill',description:'Smoke description',scope:'user'}],'',{start:0,end:1});
+        const item=menu.querySelector('.skill-item');
+        const style=item?getComputedStyle(item):null;
+        const opened=!menu.hidden&&menu.querySelectorAll('.skill-item').length===1&&menu.textContent.includes('smoke-skill');
+        const styled=!!style&&style.textAlign==='left'&&style.alignItems==='center'&&style.flexDirection==='row'&&parseFloat(style.height)>=44&&!!menu.querySelector('.skill-icon svg')&&!!menu.querySelector('.skill-desc')&&menu.querySelector('.skill-source')?.textContent==='From user';
+        const enter=new KeyboardEvent('keydown',{key:'Enter',bubbles:true,cancelable:true});
+        box.dispatchEvent(enter);
+        const chosen=box.value==='$smoke-skill '&&menu.hidden&&enter.defaultPrevented;
+        box.value='';syncBoxDir();resize();
+        return [opened,chosen,styled];
+      })()`),[true,true,true]);
+      assert.deepEqual(await run(`(async () => [Array.isArray(await window.api.listSkills(''))])()`),[true]);
       app.exit(0);
     } catch (e) {
       console.error(e);

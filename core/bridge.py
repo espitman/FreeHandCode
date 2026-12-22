@@ -21,7 +21,10 @@ from pathlib import Path
 from freehand.runtime import providers
 from freehand import control, session
 import runpy
+workspace = runpy.run_path(str(Path(__file__).with_name("workspace.py")))
 computer = runpy.run_path(str(Path(__file__).with_name("computer.py")))
+uiux = runpy.run_path(str(Path(__file__).with_name("uiux.py")))
+skills = runpy.run_path(str(Path(__file__).with_name("skills.py")))
 
 BASE = "https://opencode.ai/inference/go/openai/v1"
 NATIVE_EFFORT = re.compile(r"^(deepseek-v4|glm-5|kimi-k3)")
@@ -162,10 +165,11 @@ def with_rules(body, rules):
 
 
 AGENT_WORKFLOW = """Use the conversation to determine the requested scope. Respect questions and review-only requests. Edit instructions or memory only for requested changes to guidance.
-Minimize round trips. For implementation, start with a single batched, targeted search returning relevant code with context and tests. Aim to make a small reversible change or run a reproducer on the next call. Work from the observable failure inward. Do not survey project structure, history, dependencies or alternate layers unless a concrete blocker requires it. Follow project rules.
-For a product change, implement the behavior in the application and test with unchanged upstream input even if the agent ignores new instructions. A prompt edit cannot guarantee that. Check the diff and required tests. Never weaken expectations to get a pass. Report observed results and limitations."""
+For a requested product behavior, implement it in executable application code even when earlier turns describe an assistant promise. Instructions, memory, rules or prompt changes alone cannot enforce behavior. Choose a failing input and its expected observable output first. Go directly to the code that transforms one into the other. Avoid tracing the full pipeline. Verify the behavior still works when the upstream agent ignores instructions.
+Choose tools and verification scope yourself. Follow project rules. For implementation, locate the behavior with a focused code_search including context. Batch independent unknowns via parallel_tools. Use project_map only for unknown structure and context_cache for missing ranges. Once you have a safe edit site, make a small reversible change with apply_patch before exploring secondary concerns. Avoid surveying unrelated layers.
+Verify product changes on unchanged upstream input. Prefer existing checks or incremental_test. Confirm prerequisites as part of the check. Batch required tests and diff review when independent. Never weaken expectations. Report observed results and limitations."""
 
-OUTCOME_REVIEW = """Prefer the next concrete action. For product changes verify executable behavior, not prompt text. If another read is essential, name the specific missing fact in its tool description and collect it in one focused batch. Finish when verified or blocked."""
+OUTCOME_REVIEW = """Decide what remains unproven using prior results. For product changes verify executable behavior, not prompt text. If ready, edit or finish. Each extra probe should resolve a specific unknown named in its description. Reuse passing checks unless relevant inputs changed or fresh verification is required. Distinguish product defects from harness failures. If a runner is unavailable, prefer a simple independent check of actual behavior. Avoid restructuring working code just to support a substitute harness."""
 
 
 class TurnEvidence:
@@ -178,6 +182,10 @@ class TurnEvidence:
         self.seen = {}
         self.lines = set()
         self.latest = ""
+        self.batch = []
+        self.last_patch = 0
+        self.checks = {}
+        self.actions = {}
 
     def record(self, data):
         self.calls += 1
@@ -185,9 +193,27 @@ class TurnEvidence:
         if data.get("name") != "bash":
             return
         command = str((data.get("args") or {}).get("command", "")).strip()
-        if command.startswith(computer["PREFIX"]):
+        if command.startswith(computer["PREFIX"]) or command.startswith(uiux["PREFIX"]):
             return
         output, ok, _ = control.ui.bash_parts(str(data.get("result", "")))
+        item = workspace["decode"](command)
+        name, values = item or ("bash", {})
+        if ok and name == "apply_patch":
+            self.last_patch = self.calls
+            self.checks.clear()
+            self.actions.clear()
+            self.lines.clear()
+            self.seen.clear()
+        if name == "incremental_test":
+            identity = (values.get("runner"), values.get("targets"))
+            self.checks[hash(json.dumps(identity))] = ok
+        if command and name != "apply_patch":
+            identity = json.dumps([name, {k:v for k,v in values.items() if k != "description"}],
+                                  sort_keys=True) if item else command
+            previous = self.actions.get(hash(identity))
+            self.actions[hash(identity)] = (self.calls, ok)
+            if previous:
+                self.latest = f" Same invocation as call {previous[0]} (exit {'success' if previous[1] else 'failure'})."
         self.output_chars += len(output)
         # Compare against previous results only. Retain neither source text nor commands.
         lines = [line.strip() for line in output.splitlines() if line.strip()]
@@ -199,7 +225,7 @@ class TurnEvidence:
         key = (ok, hashlib.sha256((output or command).encode("utf-8", "replace")).digest())
         self.seen[key] = count = self.seen.get(key, 0) + 1
         if not ok:
-            self.latest = (f"Last shell action failed. Consecutive shell failures: {self.failures}. "
+            self.latest += (f"Last shell action failed. Consecutive shell failures: {self.failures}. "
                            "Separate setup failures from product failures. Use a focused diagnostic "
                            "or independent check. Retry only with a changed condition or a specific "
                            "reason to expect a transient failure. If blocked, report the missing prerequisite.")
@@ -210,11 +236,30 @@ class TurnEvidence:
             share = round(100 * overlap / sum(map(len, lines)))
             self.latest += f" {share}% of lines by length appeared earlier. Reuse earlier evidence."
 
+        if name == "bash" and re.search(r"(?m)^…\[\d+ chars truncated(?:; full output: .*)?\]…$", output):
+            self.latest += " Middle omitted. Use a focused range only if the missing lines block progress."
+        self.batch.append((self.calls, name, ok, self.latest.strip()))
+
     def review(self):
         if not self.calls:
             return ""
         elapsed = int(time.monotonic() - self.started)
-        return f"{OUTCOME_REVIEW} {elapsed}s elapsed, {self.calls} calls, {self.output_chars} chars. {self.latest}".strip()
+        details = [f"{OUTCOME_REVIEW} {elapsed}s elapsed, {self.calls} calls, {self.output_chars} chars."]
+        if any(note for _, _, _, note in self.batch):
+            details.append("Before gathering more context, use known evidence for the smallest safe change or decisive check. Defer adjacent concerns.")
+        if self.last_patch:
+            details.append(f"Latest successful apply_patch at call {self.last_patch}. "
+                           "Check the requested outcome. For behavior changes, what executable path now gives "
+                           "a different result for the SAME input? If only instructions or tests changed, "
+                           "implement that path now. Exercise it directly with a minimal example. "
+                           "A test asserting wording or configuration cannot prove runtime behavior. "
+                           "If already demonstrated, finish without repeating it.")
+        if self.checks:
+            details.append(f"Latest incremental_test exits since last explicit patch: {sum(self.checks.values())}/{len(self.checks)} successful. Account for shell edits separately.")
+        for index, name, ok, note in self.batch:
+            if note or name != "bash":
+                details.append(f"#{index} {name} {'ok' if ok else 'error'} {note}".strip())
+        return " ".join(details)
 
 
 # Rendering capabilities belong to the response format, independent of task selection.
@@ -270,11 +315,18 @@ def go_post(agent, url, headers, body, read_stream):
         "Authorization": "Bearer " + token,
     }
     if ctl and not getattr(ctl.agent, "_compacting", False):
+        body = skills["with_skills"](body, str(getattr(ctl, "cwd", "") or ""))
         body = computer["prepare"](ctl, with_rules(body, ctl.project_rules))
+        body = uiux["prepare"](ctl, body)
+        body = workspace["prepare"](body)
         body = with_app_instructions(body, review=ctl.evidence.review())
     result = _post(agent, url, headers, body, read_stream)
+    if ctl and not getattr(ctl.agent, "_compacting", False):
+        ctl.evidence.batch.clear()
     if isinstance(result, dict):
+        workspace["translate"](result)
         computer["translate"](result)
+        uiux["translate"](result)
     record_charge(ctl, body, result)
     return result
 
@@ -341,6 +393,16 @@ class AppController(control.Controller):
             self.evidence.record(data)
         if kind in ("tool_start", "tool_end") and data.get("name") == "bash":
             args = data.get("args") or {}
+            item = workspace["decode"](str(args.get("command", "")).strip())
+            if item:
+                name, values = item
+                if kind == "tool_start":
+                    self._turn_tools += 1
+                    self.emit({"type": kind, "name": name, "args": values})
+                else:
+                    output, ok, status = control.ui.bash_parts(str(data.get("result", "")))
+                    self.emit({"type": kind, "name": name, "output": output[:8000], "ok": ok, "status": status})
+                return
             if str(args.get("command", "")).strip().startswith(computer["PREFIX"]):
                 if kind == "tool_start":
                     self._turn_tools += 1
@@ -417,7 +479,9 @@ def write_config(ctl, model, effort):
 
 def make_controller(d, cwd):
     ctl = AppController(d, Path(cwd))
+    uiux["install"](ctl)
     computer["install"](ctl)
+    workspace["install"](ctl)
     ctl._suppress_user = False
     # Only the selected root is used. Do not duplicate its rules in the transcript.
     ctl.agent.cfg["project_instructions"] = False

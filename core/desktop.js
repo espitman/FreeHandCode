@@ -6,6 +6,7 @@ const {ensureProjectRules} = require("./project-rules");
 const usage = require("./usage");
 const git = require("./git");
 const sessionStats = require("./session-stats");
+const skills = require("./skills");
 
 const file = (n) => path.join(app.getPath("userData"), n + ".json");
 const read = (n, d) => {
@@ -254,6 +255,21 @@ ipcMain.handle("models", async () => {
   updateComputerModels();
   return result;
 });
+const suggestNext = require("./suggestion");
+let suggestionRequest;
+ipcMain.on("cancel-suggestion", () => suggestionRequest?.abort());
+ipcMain.handle("suggest-next", async (_event, data) => {
+  if (busy || quitting) return;
+  suggestionRequest?.abort();
+  const controller = suggestionRequest = new AbortController();
+  try {
+    return await suggestNext(data, controller.signal);
+  } catch {
+    return undefined;
+  } finally {
+    if (suggestionRequest === controller) suggestionRequest = null;
+  }
+});
 const summarizeProgress = require("./progress");
 ipcMain.handle("task-progress", (_event, data) => {
   const session = activeSession;
@@ -262,6 +278,7 @@ ipcMain.handle("task-progress", (_event, data) => {
 ipcMain.handle("usage", () => usage.get());
 ipcMain.handle("chat-stats", (_ev, session) => sessionStats.chatStats(session));
 ipcMain.handle("version", () => require("../package.json").version);
+ipcMain.handle("list-skills", (_ev, cwd) => skills.list(typeof cwd === "string" && approved.has(cwd) ? cwd : ""));
 ipcMain.handle("git-status", async (_ev, cwd) => {
   if (typeof cwd !== "string" || !approved.has(cwd))
     throw Error("Please reopen the project");
@@ -330,6 +347,7 @@ ipcMain.handle(
       throw Error("Agent is busy in another chat");
     const wasBusy = busy;
     if (!busy) {
+      suggestionRequest?.abort();
       busy = true;
       activeSession = session || null;
     }
