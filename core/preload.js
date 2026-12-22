@@ -4,6 +4,7 @@ contextBridge.exposeInMainWorld("api", {
   computer: action => ipcRenderer.invoke("computer", action),
   models: () => ipcRenderer.invoke("models"),
   usage: () => ipcRenderer.invoke("usage"),
+  chatStats: (session) => ipcRenderer.invoke("chat-stats", session),
   version: () => ipcRenderer.invoke("version"),
   gitStatus: (cwd) => ipcRenderer.invoke("git-status", cwd),
   gitDiff: (cwd, file) => ipcRenderer.invoke("git-diff", cwd, file),

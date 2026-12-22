@@ -387,6 +387,7 @@ function askRename(chat) {
     const value = input.value.trim();
     if (commit && value && value !== (chat.title || "")) {
       chat.title = value;
+      delete chat.awaitingTitle;
       save();
       status("Chat renamed");
     }
@@ -871,6 +872,161 @@ function renderBookmarks() {
     list.append(row);
   }
 }
+
+const STATS_NS = "http://www.w3.org/2000/svg";
+let statsSeq = 0;
+function statsSvg(tag, attrs = {}) {
+  const el = document.createElementNS(STATS_NS, tag);
+  for (const [k, v] of Object.entries(attrs)) el.setAttribute(k, String(v));
+  return el;
+}
+function formatStatsTokens(n) {
+  const v = Number(n) || 0;
+  if (v >= 1e9) return (v / 1e9).toFixed(2) + "B";
+  if (v >= 1e6) return (v / 1e6).toFixed(v >= 10e6 ? 1 : 2) + "M";
+  if (v >= 1e3) return (v / 1e3).toFixed(v >= 100e3 ? 0 : 1) + "K";
+  return String(Math.round(v));
+}
+function formatStatsDuration(ms) {
+  const s = Math.max(0, Math.round((Number(ms) || 0) / 1000));
+  const d = Math.floor(s / 86400);
+  const h = Math.floor((s % 86400) / 3600);
+  const m = Math.floor((s % 3600) / 60);
+  if (d) return d + "d " + h + "h";
+  if (h) return h + "h " + m + "m";
+  if (m) return m + "m " + (s % 60) + "s";
+  return s + "s";
+}
+function renderStatsSpark(calls) {
+  const svg = $("stats-spark-svg");
+  if (!svg) return;
+  svg.replaceChildren();
+  const values = (Array.isArray(calls) ? calls : [])
+    .map((c) => Number(c?.input) || 0)
+    .filter((v) => v > 0);
+  const label = $("stats-spark-value");
+  if (values.length < 2) {
+    if (label) label.textContent = values.length ? formatStatsTokens(values[0]) : "—";
+    svg.setAttribute("aria-label", "Waiting for more model calls");
+    return;
+  }
+  const W = 262, H = 58, left = 4, right = W - 4, top = 8, bottom = H - 7;
+  const min = Math.min(...values);
+  const max = Math.max(...values);
+  const span = Math.max(1, max - min);
+  const x = (i) => left + (i / (values.length - 1)) * (right - left);
+  const y = (v) => top + (1 - (v - min) / span) * (bottom - top);
+  const defs = statsSvg("defs");
+  const grad = statsSvg("linearGradient", { id: "stats-spark-fill", x1: "0", y1: "0", x2: "0", y2: "1" });
+  grad.append(
+    statsSvg("stop", { offset: "0%", "stop-color": "#69a7ff", "stop-opacity": "0.42" }),
+    statsSvg("stop", { offset: "100%", "stop-color": "#69a7ff", "stop-opacity": "0" }),
+  );
+  defs.append(grad);
+  svg.append(defs);
+  for (const frac of [0, 0.5, 1]) {
+    const gy = top + frac * (bottom - top);
+    svg.append(statsSvg("line", { class: "spark-grid", x1: left, y1: gy, x2: right, y2: gy }));
+  }
+  const pts = values.map((v, i) => [x(i), y(v)]);
+  const line = pts.map((p, i) => (i ? "L" : "M") + p[0].toFixed(1) + " " + p[1].toFixed(1)).join(" ");
+  const area = line + " L" + x(values.length - 1).toFixed(1) + " " + bottom + " L" + x(0).toFixed(1) + " " + bottom + " Z";
+  svg.append(statsSvg("path", { class: "spark-area", d: area }));
+  svg.append(statsSvg("path", { class: "spark-line", d: line }));
+  const last = pts.at(-1);
+  svg.append(statsSvg("circle", { class: "spark-dot", cx: last[0], cy: last[1], r: 2.8 }));
+  if (label) label.textContent = formatStatsTokens(values.at(-1));
+  svg.setAttribute("aria-label", "Context tokens across the last " + values.length + " model calls, latest " + formatStatsTokens(values.at(-1)));
+}
+function renderChatStats(result, live = false) {
+  const total = $("stats-total");
+  if (!total) return;
+  const pill = $("stats-status");
+  const note = $("stats-note");
+  if (pill) {
+    pill.textContent = live ? "Active" : "Idle";
+    pill.classList.toggle("live", !!live);
+  }
+  const empty = (message) => {
+    total.textContent = "—";
+    $("stats-cached").textContent = "—";
+    $("stats-uncached").textContent = "—";
+    $("stats-output").textContent = "—";
+    $("stats-cache-pct").textContent = "—";
+    for (const id of ["stats-context", "stats-cost", "stats-duration", "stats-calls", "stats-tools", "stats-latency"])
+      $(id).textContent = "—";
+    $("stats-spark-value").textContent = "—";
+    for (const id of ["stats-seg-cached", "stats-seg-uncached", "stats-seg-output"]) {
+      $(id).style.strokeDasharray = "0 100";
+      $(id).style.strokeDashoffset = "0";
+    }
+    renderStatsSpark([]);
+    if (note) note.textContent = message;
+  };
+  if (!result || result.error) {
+    empty(result?.error || "Usage appears after the first reply in this chat.");
+    return;
+  }
+  const input = Number(result.input) || 0;
+  const cached = Number(result.cached) || 0;
+  const uncached = Number(result.uncached) || 0;
+  const output = Number(result.output) || 0;
+  const all = cached + uncached + output;
+  total.textContent = formatStatsTokens(all);
+  $("stats-cached").textContent = formatStatsTokens(cached);
+  $("stats-uncached").textContent = formatStatsTokens(uncached);
+  $("stats-output").textContent = formatStatsTokens(output);
+  $("stats-cache-pct").textContent = input ? Math.round((cached / input) * 100) + "%" : "—";
+  const segments = [
+    ["stats-seg-cached", cached],
+    ["stats-seg-uncached", uncached],
+    ["stats-seg-output", output],
+  ];
+  let offset = 0;
+  for (const [id, value] of segments) {
+    const pct = all ? (value / all) * 100 : 0;
+    const el = $(id);
+    el.style.strokeDasharray = pct.toFixed(2) + " " + (100 - pct).toFixed(2);
+    el.style.strokeDashoffset = (-offset).toFixed(2);
+    offset += pct;
+  }
+  $("stats-context").textContent = formatStatsTokens(result.context);
+  $("stats-cost").textContent = result.costKnown === false ? "—" : "$" + (Number(result.costUsd) || 0).toFixed(2);
+  $("stats-cost").title = "Estimated from model pricing, not billed amount";
+  $("stats-duration").textContent = formatStatsDuration(result.elapsedMs);
+  $("stats-calls").textContent = (Number(result.modelCalls) || 0).toLocaleString("en-US");
+  const tools = Number(result.toolCalls) || 0;
+  $("stats-tools").textContent = tools.toLocaleString("en-US");
+  $("stats-tools").title = tools + " tool calls" + (result.bashCalls ? " · " + result.bashCalls + " bash" : "");
+  $("stats-latency").textContent = result.modelCalls
+    ? (Number(result.modelLatencyS) / result.modelCalls).toFixed(1) + "s"
+    : "—";
+  renderStatsSpark(result.calls);
+  if (note) {
+    const bits = [];
+    if (result.lastModel) bits.push(result.lastModel);
+    if (result.updatedAt) bits.push("updated " + formatTime(result.updatedAt));
+    note.textContent = bits.join(" · ");
+  }
+}
+async function refreshChatStats() {
+  const chat = current;
+  const session = chat?.session;
+  const seq = ++statsSeq;
+  if (!session || typeof api.chatStats !== "function") {
+    renderChatStats(null, false);
+    return;
+  }
+  try {
+    const result = await api.chatStats(session);
+    if (seq !== statsSeq || current !== chat) return;
+    renderChatStats(result, chat === running);
+  } catch (e) {
+    if (seq !== statsSeq || current !== chat) return;
+    renderChatStats({ error: e?.message || "Could not read chat usage" }, chat === running);
+  }
+}
+
 function renderSources() {
   const list = $("source-list");
   if (!list) return;
@@ -1259,6 +1415,7 @@ function draw() {
   renderStatusModel();
   renderSources();
   renderBookmarks();
+  refreshChatStats();
   renderChanges();
   messages(true);
   renderTimeline();
@@ -2607,7 +2764,7 @@ async function send(mode) {
   renderAttachments();
   saveDraft(c);
   if (!c.messages.length && c.title === "New chat")
-    c.title = (prompt || "Attachment").slice(0, 55);
+    c.awaitingTitle = true;
   const userMessage = { role: "user", text: prompt, at: Date.now() };
   if (outgoing.length) userMessage.images = outgoing;
   c.messages.push(userMessage, {
@@ -2660,7 +2817,7 @@ async function resumeChatQueue(chat, items) {
   statusModel = model === "auto" ? "" : model;
   statusEffort = model === "auto" ? "" : effort;
   if (!chat.messages.length && chat.title === "New chat")
-    chat.title = (first.text || "Attachment").slice(0, 55);
+    chat.awaitingTitle = true;
   const userMessage = { role: "user", text: first.text || "", at: Date.now() };
   if (outgoing.length) userMessage.images = outgoing;
   chat.messages.push(userMessage, {
@@ -2772,11 +2929,23 @@ function activeReply(chat) {
 }
 function eventReceived(e) {
   if (!e || typeof e !== "object") return;
+  if (e.type === "title") {
+    const chat = e.session && chats.find(item => item.session === e.session);
+    const title = typeof e.title === "string" ? e.title.trim() : "";
+    if (!chat?.awaitingTitle || !title) return;
+    chat.title = title;
+    delete chat.awaitingTitle;
+    save();
+    if (!document.querySelector(".thread-rename")) sidebar();
+    if (chat === current) $("title").textContent = title;
+    return;
+  }
   if (e.type === "session") {
     const target = running || current;
     if (target && e.id) {
       target.session = e.id;
       save();
+      if (target === current) refreshChatStats();
     }
     return;
   }
@@ -2913,7 +3082,10 @@ function eventReceived(e) {
         if (step.source && step.status === "done") addSource(c, step.source);
         delete step.source;
         step.endedAt = Date.now();
-        if (typeof e.output === "string" && e.output) step.output = e.output.slice(0, 8000);
+        if (typeof e.output === "string" && e.output) {
+          step.output = e.output.length > 8000 ? e.output.slice(0,4000) + "\n…\n" + e.output.slice(-4000) : e.output;
+          step.finalOutput = true;
+        }
         if (typeof e.status === "string" && e.status) step.result = e.status;
       }
       break;
@@ -3531,6 +3703,9 @@ async function refreshUsage(force = false) {
 }
 refreshUsage(true);
 setInterval(() => refreshUsage(true), 60000);
+setInterval(() => {
+  if (running && current?.session) refreshChatStats();
+}, 4000);
 document.addEventListener("visibilitychange", () => {
   if (!document.hidden) refreshUsage();
 });

@@ -291,6 +291,51 @@
           <h2 class="details-heading">Bookmarks</h2>
         </div>
         <div id="bookmark-list" class="bookmark-list"></div>
+        <hr />
+        <section id="chat-stats" class="chat-stats" aria-label="Chat usage">
+          <div class="chat-stats-head">
+            <div>
+              <span class="chat-stats-label">Chat usage</span>
+              <div class="stats-total-row"><strong id="stats-total">—</strong><span class="stats-unit">tokens</span></div>
+            </div>
+            <span id="stats-status" class="stats-pill">Idle</span>
+          </div>
+          <div class="stats-composition">
+            <div class="stats-donut" aria-hidden="true">
+              <svg viewBox="0 0 96 96">
+                <circle class="stats-donut-track" cx="48" cy="48" r="38" />
+                <circle id="stats-seg-cached" class="stats-donut-seg" cx="48" cy="48" r="38" pathLength="100" stroke="#69a7ff" />
+                <circle id="stats-seg-uncached" class="stats-donut-seg" cx="48" cy="48" r="38" pathLength="100" stroke="#f2b36b" />
+                <circle id="stats-seg-output" class="stats-donut-seg" cx="48" cy="48" r="38" pathLength="100" stroke="#58d6a7" />
+              </svg>
+              <div class="stats-donut-center">
+                <strong id="stats-cache-pct">—</strong>
+                <span>cached</span>
+              </div>
+            </div>
+            <div class="stats-legend">
+              <div><i class="cached"></i><span>Cached</span><strong id="stats-cached">—</strong></div>
+              <div><i class="uncached"></i><span>Uncached</span><strong id="stats-uncached">—</strong></div>
+              <div><i class="output"></i><span>Output</span><strong id="stats-output">—</strong></div>
+            </div>
+          </div>
+          <div class="stats-spark-head">
+            <span>Context · recent calls</span>
+            <strong id="stats-spark-value">—</strong>
+          </div>
+          <div class="stats-spark">
+            <svg id="stats-spark-svg" viewBox="0 0 262 58" preserveAspectRatio="none" role="img" aria-label="Context tokens across recent model calls"></svg>
+          </div>
+          <div class="stats-grid">
+            <div><span>Current context</span><strong id="stats-context">—</strong></div>
+            <div title="Estimated from model pricing, not billed amount"><span>Est. cost</span><strong id="stats-cost">—</strong></div>
+            <div><span>Duration</span><strong id="stats-duration">—</strong></div>
+            <div><span>Model calls</span><strong id="stats-calls">—</strong></div>
+            <div><span>Tools</span><strong id="stats-tools">—</strong></div>
+            <div><span>Avg call</span><strong id="stats-latency">—</strong></div>
+          </div>
+          <div id="stats-note" class="stats-note"></div>
+        </section>
       </section>
     </main>
     <div id="chat-menu" role="menu" hidden></div>

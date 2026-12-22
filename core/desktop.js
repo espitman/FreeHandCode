@@ -5,6 +5,7 @@ const bridge = require("./runner");
 const {ensureProjectRules} = require("./project-rules");
 const usage = require("./usage");
 const git = require("./git");
+const sessionStats = require("./session-stats");
 
 const file = (n) => path.join(app.getPath("userData"), n + ".json");
 const read = (n, d) => {
@@ -259,6 +260,7 @@ ipcMain.handle("task-progress", (_event, data) => {
   return busy ? summarizeProgress({...data, session: activeSession, stillActive: () => busy && activeSession === session}).catch(() => undefined) : undefined;
 });
 ipcMain.handle("usage", () => usage.get());
+ipcMain.handle("chat-stats", (_ev, session) => sessionStats.chatStats(session));
 ipcMain.handle("version", () => require("../package.json").version);
 ipcMain.handle("git-status", async (_ev, cwd) => {
   if (typeof cwd !== "string" || !approved.has(cwd))
