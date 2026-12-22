@@ -55,20 +55,34 @@ app.whenReady().then(async () => {
   const longView = await use('inspect',{query:'AXTextArea'})
   assert(longView.truncated && longView.items.length === 1)
   await first.webContents.executeJavaScript("document.querySelector('section').remove()")
-  app.hide()
-  await wait(350)
-  const editor = async () => (await use('inspect',{query:'AXTextArea'})).items[0]
+  // Establish the foreground fixture explicitly. The helper no longer activates it.
+  const editor = async () => {
+    first.focus()
+    await wait(200)
+    return (await use('inspect',{query:'AXTextArea'})).items[0]
+  }
   const typed = await use('type',{cursor:true,...await editor(),text:'سلام Hello'})
-  assert(typed.verified && typed.cursorAt.length === 2)
+  assert(typed.verified && (typed.background ? !typed.cursorAt : typed.cursorAt.length === 2))
   const text = 'تست\n' + 'Long draft '.repeat(60)
   const filled = await use('paste',{cursor:true,cursorFrom:typed.cursorAt,...await editor(),text})
   assert(filled.verified)
   const pending = {...filled.snapshot,text}
   await use('press',{pending:{...pending,text:text+'!'},label:'Send'},true)
-  assert((await use('press',{cursor:true,pending,index:999,label:'Send'})).cursorAt)
+  const pressed = await use('press',{cursor:true,pending,index:999,label:'Send'})
+  assert.equal(pressed.performed,'press')
+  assert.equal(!!pressed.cursorAt,!pressed.background)
   await wait(250)
   assert((await use('inspect',{query:'Sent'})).items.length)
   assert.equal(await second.webContents.executeJavaScript('document.querySelector("textarea").value'),'old')
+  app.hide()
+  await wait(350)
+  const connected = await use('activate', {cursor:true})
+  assert(connected.background && app.isHidden())
+  assert((await use('inspect',{cursor:true})).background)
+  for (const action of ['key','click']) {
+    assert((await use(action,{key:'return',cursor:true},true)).foregroundRequired)
+  }
+  assert(app.isHidden())
   console.log('Window and verified input checks passed')
 }).catch(e => { console.error(e); process.exitCode = 1 }).finally(() => app.exit(process.exitCode || 0))
 app.on('quit', () => fs.rmSync(temp,{recursive:true,force:true}))

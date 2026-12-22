@@ -108,7 +108,7 @@ def prepare(ctl, body):
               if cfg else "Computer Use is disabled. Call this tool to request access when app control is needed.")
     description = (
         target +
-        " ALWAYS use this tool first for Mac app control, including reading settings or lists. Never use shell, app data, logs, keychain or binaries as a workaround. Use one action per response. Activate, then inspect. For multiple or minimized windows use windows then focus_window with its index and label, then inspect. "
+        " ALWAYS use this tool first for Mac app control, including reading settings or lists. Never use shell, app data, logs, keychain or binaries as a workaround. Use one action per response. Activate connects without requesting focus, then inspect. For multiple windows use windows then focus_window with its index and label to select one, then inspect. Prefer background inspect, press and set. Background type/paste use verified direct value replacement. Background key and pixel click are unavailable. If foregroundRequired, use a supported equivalent only if safe or pause and ask the user in their language. Never force activation. "
         "Filter inspect by query (label or AX role), or use nextOffset as offset.  For press, set, type or paste "
         "use index from latest inspect. Use paste to replace the entire editor with long or multiline text, type for short text. "
         "Include the full replacement text. Only submit after verified=true. "
@@ -247,10 +247,14 @@ def install(ctl):
             ctl.pending_inputs = {}
         pending = ctl.pending_inputs
         # Never trust a verification supplied by the model.
-        for key in ("pending", "snapshot", "expectedRole"):
+        for key in ("pending", "snapshot", "expectedRole", "selection"):
             payload.pop(key, None)
         if not hasattr(ctl, "inspections"):
             ctl.inspections = {}
+        if not hasattr(ctl, "selected_windows"):
+            ctl.selected_windows = {}
+        if target in ctl.selected_windows and action not in ("activate", "windows", "focus_window"):
+            payload["selection"] = ctl.selected_windows[target]
         view = ctl.inspections.get(target)
         if view and (writing or action in ("press", "key", "click")):
             payload["snapshot"] = view["snapshot"]
@@ -291,6 +295,12 @@ def install(ctl):
                 pending.setdefault((target, snap["pid"], snap["window"]), pending.pop(unknown))
         elif action == "focus_window" and "focused" in result:
             ctl.inspections.pop(target, None)
+            ctl.selected_windows.pop(target, None)
+            if result.get("selection"):
+                ctl.selected_windows[target] = result["selection"]
+        elif result.get("activated"):
+            ctl.inspections.pop(target, None)
+            ctl.selected_windows.pop(target, None)
         error = str(result.get("error", ""))
         if error.startswith("Enable Accessibility"):
             return deny(ctl, "Accessibility")

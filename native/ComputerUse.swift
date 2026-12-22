@@ -240,7 +240,7 @@ func targetApp() -> NSRunningApplication? {
     if let exact = candidates.first(where: { $0.bundleURL?.resolvingSymlinksInPath().path == url.path }) { return exact }
     return candidates.count == 1 ? candidates.first : nil
 }
-if input["cursor"] as? Bool == true { cursor = AgentCursor() }
+
 func showWindow(_ pid:pid_t, _ caption:String) {
     guard let cursor, let entry = windows(pid).first,
           let bounds = entry[kCGWindowBounds as String] as? NSDictionary,
@@ -249,7 +249,6 @@ func showWindow(_ pid:pid_t, _ caption:String) {
 }
 if action == "activate" {
     var launchError: String?
-    var requested: pid_t?
     let existing = targetApp()
     let reopen = existing.map { candidate in
         guard AXIsProcessTrusted(), candidate.activationPolicy == .regular else { return false }
@@ -258,7 +257,7 @@ if action == "activate" {
     } ?? false
     if existing == nil || reopen {
         let config = NSWorkspace.OpenConfiguration()
-        config.activates = true
+        config.activates = false
         NSWorkspace.shared.openApplication(at:url,configuration:config) { _, error in
             launchError = error?.localizedDescription
         }
@@ -266,38 +265,25 @@ if action == "activate" {
     if reopen { RunLoop.main.run(until: Date().addingTimeInterval(0.45)) }
     let deadline = Date().addingTimeInterval(10)
     while Date() < deadline {
-        if let candidate = targetApp() {
-            if candidate.isActive && candidate.isFinishedLaunching {
-                showWindow(candidate.processIdentifier,"Activate")
-                requireFront(candidate.processIdentifier)
-                respond(["activated":identifier, "pid":candidate.processIdentifier])
-            }
-            if requested != candidate.processIdentifier {
-                requested = candidate.processIdentifier
-                candidate.unhide()
-                candidate.activate(options:[.activateAllWindows])
-            }
+        if let candidate = targetApp(), candidate.isFinishedLaunching {
+            respond(["activated":identifier, "pid":candidate.processIdentifier, "background":!candidate.isActive])
         }
         RunLoop.main.run(until:Date().addingTimeInterval(0.15))
     }
-    fail(launchError ?? "Could not verify a frontmost window for " + identifier)
+    fail(launchError ?? "Could not connect to " + identifier)
 }
 guard let app = targetApp() else { fail("Use activate first") }
 let pid = app.processIdentifier
 guard AXIsProcessTrusted() else { fail("Enable Accessibility for FreeHand Code in macOS Privacy & Security.") }
 let root = AXUIElementCreateApplication(pid)
 AXUIElementSetMessagingTimeout(root, 0.5)
-func bringForward() {
-    if !app.isActive || app.isHidden {
-        app.unhide()
-        app.activate(options: [])
-        let deadline = Date().addingTimeInterval(1.8)
-        while Date() < deadline && !app.isActive {
-            RunLoop.main.run(until: Date().addingTimeInterval(0.06))
-        }
-    }
-    requireFront(pid)
+// A helper invocation must never take focus from the user.
+let background = !app.isActive || app.isHidden
+if !background && input["cursor"] as? Bool == true { cursor = AgentCursor() }
+func needsForeground() -> Never {
+    respond(["foregroundRequired":true, "error":"Unavailable in background. Use a direct accessibility action or ask the user to bring the target window forward. Do not retry activation."])
 }
+if background && ["key","click"].contains(action) { needsForeground() }
 func availableWindows() -> [AXUIElement] {
     attr(root,"AXWindows") as? [AXUIElement] ?? []
 }
@@ -321,13 +307,28 @@ if action == "windows" {
     if app.isActive { showWindow(pid,"Windows") }
     respond(["windows":list,"pid":pid])
 }
-bringForward()
+// Match AX to Quartz by geometry. Never capture an unrelated top window.
+func windowNumber(_ w: AXUIElement) -> UInt32? {
+    guard let frame = elementBounds(w) else { return nil }
+    let matches = windows(pid).filter { entry in
+        guard let bounds = entry[kCGWindowBounds as String] as? NSDictionary,
+              let rect = CGRect(dictionaryRepresentation:bounds) else { return false }
+        return rect.integral == frame.integral
+    }
+    guard matches.count == 1 else { return nil }
+    return matches[0][kCGWindowNumber as String] as? UInt32
+}
 if action == "focus_window" {
     let list = availableWindows()
     guard let index = input["index"] as? Int, list.indices.contains(index),
           let title = input["label"] as? String, string(list[index],"AXTitle") == title else {
         fail("Window list changed. Use windows again.")
     }
+    if background {
+        guard let id = windowNumber(list[index]) else { needsForeground() }
+        respond(["focused":title, "pid":pid, "background":true, "selection":["pid":pid,"window":id]])
+    }
+    requireFront(pid)
     raiseWindow(list[index])
     guard let current = focusedWindow(), CFEqual(current,list[index]) else {fail("Window could not be focused")}
     showWindow(pid,"Focus")
@@ -341,17 +342,27 @@ if action == "inspect" && electron {
     AXUIElementSetAttributeValue(root,"AXManualAccessibility" as CFString,kCFBooleanTrue)
     Thread.sleep(forTimeInterval:0.2)
 }
-if action == "inspect" && focusedWindow() == nil {
+let selection = input["selection"] as? Object
+func resolveWindow() -> AXUIElement? {
+    if let selection {
+        guard selection["pid"] as? Int32 == pid, let id = selection["window"] as? UInt32 else { return nil }
+        let matches = availableWindows().filter { windowNumber($0) == id }
+        return matches.count == 1 ? matches.first : nil
+    }
+    if let current = focusedWindow() { return current }
     let list = availableWindows()
-    if list.count == 1 { raiseWindow(list[0]) }
+    return background && list.count == 1 ? list.first : nil
 }
 let waitUntil = Date().addingTimeInterval(1.2)
-while focusedWindow() == nil && Date() < waitUntil { Thread.sleep(forTimeInterval:0.08) }
-guard let window = focusedWindow() else { fail("No focused window. Use windows and focus_window.") }
-let windowID = windows(pid).first?[kCGWindowNumber as String] as? UInt32
+while resolveWindow() == nil && Date() < waitUntil { Thread.sleep(forTimeInterval:0.08) }
+guard let window = resolveWindow() else { fail("Window changed or unavailable. Use windows and focus_window.") }
+let windowID = windowNumber(window)
 func requireWindow() {
-    requireFront(pid)
-    guard let current = focusedWindow(), CFEqual(current,window) else { fail("Window changed. Inspect again.") }
+    if !background && action != "inspect" && action != "screenshot" { requireFront(pid) }
+    guard let current = resolveWindow(), CFEqual(current,window) else { fail("Window changed. Inspect again.") }
+    if !background && selection != nil {
+        guard let front = focusedWindow(), CFEqual(front,window) else { needsForeground() }
+    }
 }
 if let expected = input["snapshot"] as? Object {
     guard expected["pid"] as? Int32 == pid, expected["window"] as? UInt32 == windowID,
@@ -360,7 +371,7 @@ if let expected = input["snapshot"] as? Object {
     }
 }
 func indicate(_ element:AXUIElement?, _ caption:String) {
-    guard let cursor, let frame = elementBounds(window) else { return }
+    guard app.isActive, let cursor, let frame = elementBounds(window) else { return }
     if let element, !CFEqual(window,element), let rect = elementBounds(element),
        !rect.intersection(frame).isEmpty {
         cursor.show(rect.intersection(frame),caption,highlight:true)
@@ -472,13 +483,22 @@ func exact(_ target:AXUIElement, _ expected:String) -> Bool {
 }
 func fill(_ target:AXUIElement, _ text:String, _ index:Int) -> Never {
     guard editors.contains(string(target,"AXRole")), !secure(target) else { fail("Select an editable field") }
+    if background {
+        if !exact(target,text) {
+            AXUIElementSetAttributeValue(target,"AXValue" as CFString,text as CFString)
+            Thread.sleep(forTimeInterval:0.25)
+        }
+        requireWindow()
+        guard exact(target,text) else { needsForeground() }
+        respond(["snapshot":snapshot,"performed":"set","verified":true,"index":index,"pid":pid,"characters":text.count,"background":true])
+    }
     var method = action
     if method == "set" && !electron {
         AXUIElementSetAttributeValue(target,"AXValue" as CFString,text as CFString)
         Thread.sleep(forTimeInterval:0.2)
     }
     if !exact(target,text) {
-        AXUIElementPerformAction(window,"AXRaise" as CFString)
+        requireWindow()
         if electron && string(target,"AXRole") == "AXTextArea" {
             AXUIElementPerformAction(target,"AXPress" as CFString)
         }
@@ -496,7 +516,7 @@ func fill(_ target:AXUIElement, _ text:String, _ index:Int) -> Never {
     Thread.sleep(forTimeInterval:0.3)
     requireFront(pid)
     guard exact(target,text) else { fail("Full field text does not match. Do not submit. Inspect and retry.") }
-    respond(["snapshot":snapshot,"performed":method,"verified":true,"index":index,"pid":pid,"characters":text.count])
+    respond(["background":false,"snapshot":snapshot,"performed":method,"verified":true,"index":index,"pid":pid,"characters":text.count])
 }
 func verifyPending() {
     guard let check = input["pending"] as? Object else { return }
@@ -519,7 +539,7 @@ if ["inspect","press"].contains(action) || inputActions.contains(action) || inpu
         let deadline = Date().addingTimeInterval(2)
         while nodes.count < 12 && Date() < deadline {
             Thread.sleep(forTimeInterval:0.2)
-            requireFront(pid)
+            requireWindow()
             truncated = false
             nodes.removeAll()
             items.removeAll()
@@ -537,7 +557,7 @@ if ["inspect","press"].contains(action) || inputActions.contains(action) || inpu
             (item[key] as? String ?? "").localizedCaseInsensitiveContains(query)
         }) }
         let page = Array(filtered.dropFirst(offset).prefix(160))
-        var response:Object = ["items":page, "snapshot":snapshot, "truncated":truncated || nodes.count >= nodeLimit]
+        var response:Object = ["background":background || !app.isActive, "items":page, "snapshot":snapshot, "truncated":truncated || nodes.count >= nodeLimit]
         if filtered.count > offset + page.count {response["nextOffset"]=offset+page.count}
         let match = query.isEmpty ? nil : page.first?["index"] as? Int
         indicate(match.map { nodes[$0] }, "Inspect")
@@ -571,7 +591,7 @@ if ["inspect","press"].contains(action) || inputActions.contains(action) || inpu
             fill(target,text,index)
         }
         guard AXUIElementPerformAction(target,"AXPress" as CFString) == .success else { fail("Action unsupported. Inspect again.") }
-        respond(["performed":action])
+        respond(["performed":action,"background":background])
     }
 }
 if action == "key" {
@@ -596,7 +616,7 @@ if action == "key" {
     respond(["sent":name])
 }
 requireWindow()
-guard let info = windows(pid).first, let id = info[kCGWindowNumber as String] as? UInt32,
+guard let id = windowID, let info = windows(pid).first(where: { $0[kCGWindowNumber as String] as? UInt32 == id }),
       let bounds = info[kCGWindowBounds as String] as? [String:Double],
       let x = bounds["X"], let y = bounds["Y"], let w = bounds["Width"], let h = bounds["Height"] else { fail("No visible window") }
 if action == "screenshot" { screenshot(pid,id) }

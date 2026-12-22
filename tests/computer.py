@@ -76,6 +76,16 @@ with tempfile.TemporaryDirectory() as folder:
         run.return_value.stdout = '{"performed":"press"}'
         action("press",index=3)
         assert not ctl.pending_inputs
+        selection = dict(pid=99,window=42)
+        run.return_value.stdout = json.dumps(dict(focused="First", selection=selection))
+        action("focus_window", index=0, label="First")
+        run.return_value.stdout = '{}'
+        action("inspect", selection={"window":123})
+        assert json.loads(run.call_args.kwargs["input"])["selection"] == selection
+        run.return_value.stdout = '{"activated":"Test"}'
+        action("activate")
+        action("windows")
+        assert "selection" not in json.loads(run.call_args.kwargs["input"])
         snap = dict(pid=99,window=42,title="First")
         run.return_value.stdout = json.dumps(dict(snapshot=snap,items=[dict(index=5,label="Draft",role="AXTextArea")]))
         action("inspect")
